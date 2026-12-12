@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/agent-build/
+*.bak
+*.bak*
+*.tmp
+noxen_*.txt
+*.log
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

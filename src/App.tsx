@@ -1,0 +1,796 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  Archive,
+  ArrowUpRight,
+  PackageSearch,
+  Bug,
+  CheckCircle2,
+  Heart,
+  LayoutGrid,
+  Minus,
+  Newspaper,
+  Plus,
+  RefreshCw,
+  Settings,
+  Shirt,
+  Sparkles,
+  Square,
+  X
+} from "lucide-react";
+import "./App.css";
+import "./sk-shell.css";
+import "./settings-modal.css";
+import "./sk-instances.css";
+import "./sk-content.css";
+import "./sk-skins.css";
+import "./splash.css";
+import SplashScreen from "./SplashScreen";
+import { runBootPreload } from "./preloadCache";
+import HomePage from "./HomePage";
+import InstancesPage, { type InstanceLaunchStatus } from "./InstancesPage";
+import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
+import ModsPage from "./ModsPage";
+import SettingsModal from "./SettingsModal";
+import SkinsPage from "./SkinsPage";
+import { extractHeadFromSkin, getActiveAccount, loadAccountsState, saveAccountsState } from "./accountsStore";
+import { getPresetMeta, loadCustomIcons } from "./instanceIcons";
+import { applyAppearanceToDom, loadUiSettings } from "./settingsStore";
+
+type Page = "Home" | "Instancias" | "Mods" | "Skins";
+
+interface InstanceSummary {
+  id: string;
+  name: string;
+  version: string;
+  loader: string;
+  icon_preset?: string;
+}
+
+interface NewsItem {
+  id: string;
+  title: string;
+  date: string;
+  imageUrl?: string;
+  tag: string;
+}
+
+const FALLBACK_NEWS: NewsItem[] = [
+  { id: "n1", title: "New on Java Realms: Frankenstein's Map", date: "26 NOV 2026", tag: "REALMS" },
+  { id: "n2", title: "Halloween on Realms", date: "29 OCT 2026", tag: "EVENTO" },
+  { id: "n3", title: "New on Java Realms: Grinding & Galaxy", date: "27 SEPT 2026", tag: "REALMS" },
+  { id: "n4", title: "New on Java Realms: Mischiefs & Secrets", date: "27 AGO 2026", tag: "REALMS" }
+];
+
+function NoxenLogoSvg() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2 20 6.5v11L12 22 4 17.5v-11L12 2z" />
+      <path d="M12 22V12M20 6.5l-8 5.5-8-5.5" />
+    </svg>
+  );
+}
+
+function PixelFallbackAvatar() {
+  return (
+    <svg width="38" height="38" viewBox="0 0 8 8" shapeRendering="crispEdges">
+      <rect width="8" height="8" fill="#c98e6b" />
+      <rect x="0" y="0" width="8" height="2" fill="#4b3222" />
+      <rect x="0" y="2" width="1" height="1" fill="#4b3222" />
+      <rect x="7" y="2" width="1" height="1" fill="#4b3222" />
+      <rect x="1" y="4" width="1" height="1" fill="#ffffff" />
+      <rect x="2" y="4" width="1" height="1" fill="#4f46e5" />
+      <rect x="5" y="4" width="1" height="1" fill="#4f46e5" />
+      <rect x="6" y="4" width="1" height="1" fill="#ffffff" />
+      <rect x="3" y="5" width="2" height="1" fill="#9c6144" />
+      <rect x="2" y="6" width="4" height="1" fill="#6b3e26" />
+    </svg>
+  );
+}
+
+function SocialIconsBar({
+  onMods,
+  onToast
+}: {
+  onMods: () => void;
+  onToast: (msg: string) => void;
+}) {
+  return (
+    <div className="sk-right-socials">
+      <button className="sk-social-btn" onClick={onMods} title="Modrinth">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 2a10 10 0 1 0 10 10" />
+          <path d="M12 6a6 6 0 1 0 6 6" />
+          <path d="M15.5 8.5 19 5" />
+        </svg>
+      </button>
+      <button className="sk-social-btn" onClick={() => onToast("Discord de Noxen")} title="Discord">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M20.3 4.4A18.5 18.5 0 0 0 15.7 3l-.6 1.2a16.8 16.8 0 0 0-6.2 0L8.3 3A18.5 18.5 0 0 0 3.7 4.4C.8 8.8 0 13.1.4 17.3a18.7 18.7 0 0 0 5.7 2.9l1.2-2a12 12 0 0 1-1.9-.9l.5-.4a13.3 13.3 0 0 0 12.2 0l.5.4a12 12 0 0 1-1.9.9l1.2 2a18.7 18.7 0 0 0 5.7-2.9c.5-4.9-.8-9.2-3.4-12.9zM8.4 14.7c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2zm7.2 0c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2z" />
+        </svg>
+      </button>
+      <button className="sk-social-btn" onClick={() => onToast("Noxen en X")} title="X">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M18.2 2H21l-6.5 7.4L22 22h-6l-4.7-6.2L5.8 22H3l7-8L2.5 2h6.1l4.2 5.7L18.2 2zm-1 18h1.7L7.2 3.9H5.4L17.2 20z" />
+        </svg>
+      </button>
+      <button className="sk-social-btn" onClick={() => onToast("Noxen en YouTube")} title="YouTube">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M23 7s-.2-1.6-1-2.3c-.9-1-1.9-1-2.4-1C16.2 3.4 12 3.4 12 3.4s-4.2 0-7.6.3c-.5 0-1.5.1-2.4 1C1.2 5.4 1 7 1 7S.8 8.9.8 10.8v1.8C.8 14.5 1 16.4 1 16.4s.2 1.6 1 2.3c.9 1 2.1.9 2.6 1 1.9.2 7.4.3 7.4.3s4.2 0 7.6-.3c.5-.1 1.5-.1 2.4-1 .8-.7 1-2.3 1-2.3s.2-1.9.2-3.8v-1.8C23.2 8.9 23 7 23 7zM9.7 15.1V8.6l6.1 3.3-6.1 3.2z" />
+        </svg>
+      </button>
+      <button className="sk-social-btn" onClick={() => onToast("Comunidad Noxen")} title="Comunidad">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.3-3.4-1.3-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.2-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.4 9.4 0 0 1 5 0c2-1.3 2.8-1 2.8-1 .5 1.4.2 2.5.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7 1 .7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+function App() {
+  const [page, setPage] = useState<Page>("Home");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [instance, setInstance] = useState("Survival");
+  const [version, setVersion] = useState("Fabric 1.21.4");
+  const [selectedLoader, setSelectedLoader] = useState("Fabric");
+  const [accountsState, setAccountsState] = useState(loadAccountsState);
+  const activeAccount = getActiveAccount(accountsState);
+  const [skinsInitialTab, setSkinsInitialTab] = useState<"skins" | "accounts">("skins");
+  const username = activeAccount.username;
+  const [instances, setInstances] = useState<InstanceSummary[]>([]);
+  const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
+  const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [launchStatus, setLaunchStatus] = useState<InstanceLaunchStatus | null>(null);
+  const [quickTip, setQuickTip] = useState<{ label: string; top: number; left: number } | null>(null);
+  const [layoutMode, setLayoutMode] = useState<"modern" | "classic">(() => loadUiSettings().layoutMode);
+  const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
+  const [toast, setToast] = useState<string | null>(null);
+  const [instanceBrowser, setInstanceBrowser] = useState<{
+    instance: InstanceSummary;
+    initialKind: InstalledContentItem["type"];
+    installedItems: InstalledContentItem[];
+  } | null>(null);
+
+  const [requestedInstanceId, setRequestedInstanceId] = useState<string | null>(null);
+  const [requestedInstanceNonce, setRequestedInstanceNonce] = useState(0);
+  const [requestedLibraryNonce, setRequestedLibraryNonce] = useState(0);
+  const [requestedCreateNonce, setRequestedCreateNonce] = useState(0);
+  const [splashVisible, setSplashVisible] = useState(true);
+  const [splashExiting, setSplashExiting] = useState(false);
+  const [splashProgress, setSplashProgress] = useState(18);
+  const [splashStatus, setSplashStatus] = useState("Iniciando NOXEN...");
+
+  const showToast = (message: string, force = false) => {
+    const ui = loadUiSettings();
+    if (!force && !ui.notifyToasts) return;
+    setToast(message);
+  };
+
+  useEffect(() => {
+    const syncAccounts = () => setAccountsState(loadAccountsState());
+    window.addEventListener("noxen-accounts-updated", syncAccounts);
+    return () => window.removeEventListener("noxen-accounts-updated", syncAccounts);
+  }, []);
+
+  useEffect(() => {
+    if (!activeAccount.skinDataUrl) return;
+    extractHeadFromSkin(activeAccount.skinDataUrl).then(head => {
+      if (head && head !== activeAccount.headDataUrl) {
+        const st = loadAccountsState();
+        saveAccountsState({
+          ...st,
+          accounts: st.accounts.map(a =>
+            a.id === activeAccount.id ? { ...a, headDataUrl: head } : a
+          )
+        });
+      }
+    });
+  }, [activeAccount.id, activeAccount.skinDataUrl]);
+
+  useEffect(() => {
+    const syncIcons = () => setCustomIcons(loadCustomIcons());
+    window.addEventListener("noxen-icons-updated", syncIcons);
+    return () => window.removeEventListener("noxen-icons-updated", syncIcons);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    applyAppearanceToDom(loadUiSettings());
+  }, [settingsOpen]);
+
+  const loadMojangNews = async () => {
+    try {
+      const res = await fetch("https://launchercontent.mojang.com/news.json");
+      if (!res.ok) return;
+      const data = await res.json();
+      const entries = Array.isArray(data?.entries) ? data.entries : [];
+      const mapped: NewsItem[] = entries
+        .filter((e: Record<string, unknown>) => e?.title)
+        .slice(0, 4)
+        .map((e: Record<string, unknown>, idx: number) => {
+          const newsPageImage = (e.newsPageImage as Record<string, unknown> | undefined)?.url;
+          const imgUrl = typeof newsPageImage === "string"
+            ? newsPageImage.startsWith("http")
+              ? newsPageImage
+              : `https://launchercontent.mojang.com${newsPageImage}`
+            : undefined;
+          return {
+            id: String(e.id ?? idx),
+            title: String(e.title),
+            date: String(e.date ?? "RECIENTE").toUpperCase(),
+            imageUrl: imgUrl,
+            tag: String(e.category ?? "NEWS").toUpperCase().slice(0, 8)
+          };
+        });
+      if (mapped.length > 0) setNews(mapped);
+    } catch {
+      // Mantiene noticias locales si no hay red
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const bootEl = document.getElementById("nx-boot-splash");
+    if (bootEl) bootEl.remove();
+
+    const bootUi = loadUiSettings();
+    applyAppearanceToDom(bootUi);
+    if (bootUi.startMaximized ?? true) { getCurrentWindow().maximize().catch(() => {}); }
+
+    const preload = async () => {
+      const startedAt = performance.now();
+      const newsTask = Promise.race([
+        loadMojangNews(),
+        new Promise<void>(resolve => window.setTimeout(resolve, 1100))
+      ]);
+      const skinTask = activeAccount.skinDataUrl && !activeAccount.headDataUrl
+        ? extractHeadFromSkin(activeAccount.skinDataUrl).catch(() => null)
+        : Promise.resolve(null);
+
+      await runBootPreload({
+        selectedName: instance,
+        onProgress: (pct, status) => {
+          if (!active) return;
+          setSplashProgress(pct);
+          setSplashStatus(status);
+        },
+        onInstances: data => {
+          if (!active) return;
+          setInstances(data);
+          const current = data.find(item => item.name === instance) ?? data[0];
+          if (current) {
+            setInstance(current.name);
+            setVersion(`${current.loader} ${current.version}`);
+            setSelectedLoader(current.loader);
+          }
+        },
+        extraTasks: [newsTask, skinTask]
+      });
+
+      if (!active) return;
+      const elapsed = performance.now() - startedAt;
+      const minShow = Math.max(0, 220 - elapsed);
+      window.setTimeout(() => {
+        if (!active) return;
+        setSplashExiting(true);
+        window.setTimeout(() => {
+          if (active) setSplashVisible(false);
+        }, 480);
+      }, minShow);
+    };
+
+    void preload();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    invoke<InstanceSummary[]>("load_instances")
+      .then(data => {
+        if (!active) return;
+        setInstances(data);
+        const current = data.find(item => item.name === instance) ?? data[0];
+        if (current) {
+          setInstance(current.name);
+          setVersion(`${current.loader} ${current.version}`);
+          setSelectedLoader(current.loader);
+        }
+      })
+      .catch(error => console.error("Error cargando instancias:", error));
+    return () => {
+      active = false;
+    };
+  }, [page]);
+
+  const handlePlayInstance = async (inst: InstanceSummary) => {
+    if (launchingId) return;
+    setLaunchingId(inst.id);
+    const ui = loadUiSettings();
+    let unlisten: (() => void) | undefined;
+
+    try {
+      unlisten = await listen<string>("install-progress", event => {
+        const msg = String(event.payload || "").trim();
+        if (!msg) return;
+        setLaunchStatus(prev =>
+          prev && prev.instanceId === inst.id
+            ? { ...prev, label: msg.length > 34 ? `${msg.slice(0, 34)}...` : msg }
+            : prev
+        );
+      });
+
+      const installed = await invoke<boolean>("instance_installed", {
+        version: inst.version,
+        loader: inst.loader
+      });
+
+      if (!installed) {
+        setLaunchStatus({ instanceId: inst.id, phase: "installing", label: "Instalando..." });
+        showToast(`Instalando ${inst.loader} ${inst.version}...`, true);
+        await invoke<string>("install_instance", {
+          version: inst.version,
+          loader: inst.loader
+        });
+      }
+
+      setLaunchStatus({ instanceId: inst.id, phase: "launching", label: "Iniciando Minecraft..." });
+      showToast(`Iniciando ${inst.name}...`, true);
+      const result = await invoke<string>("launch_instance", {
+        version: inst.version,
+        loader: inst.loader,
+        instanceId: inst.id,
+        username
+      });
+      setLaunchStatus({ instanceId: inst.id, phase: "running", label: "En ejecución" });
+      showToast(result || `${inst.name} iniciado`, true);
+
+      window.setTimeout(() => {
+        setLaunchStatus(prev =>
+          prev && prev.instanceId === inst.id && prev.phase === "running" ? null : prev
+        );
+      }, 22000);
+
+      if (ui.launchBehavior === "minimize") {
+        getCurrentWindow().minimize().catch(() => {});
+      } else if (ui.launchBehavior === "hide") {
+        getCurrentWindow().hide().catch(() => {});
+      }
+    } catch (error) {
+      setLaunchStatus({ instanceId: inst.id, phase: "error", label: "Error al iniciar" });
+      showToast(`Error al iniciar: ${String(error)}`, true);
+      window.setTimeout(() => {
+        setLaunchStatus(prev =>
+          prev && prev.instanceId === inst.id && prev.phase === "error" ? null : prev
+        );
+      }, 6000);
+    } finally {
+      unlisten?.();
+      setLaunchingId(null);
+    }
+  };
+
+  const handleQuickInstanceClick = (item: InstanceSummary) => {
+    setInstanceBrowser(null);
+    setInstance(item.name);
+    setVersion(`${item.loader} ${item.version}`);
+    setSelectedLoader(item.loader);
+    setRequestedInstanceId(item.id);
+    setRequestedInstanceNonce(n => n + 1);
+    setPage("Instancias");
+  };
+
+  const openLibraryRoot = () => {
+    setInstanceBrowser(null);
+    setRequestedInstanceId(null);
+    setRequestedLibraryNonce(n => n + 1);
+    setPage("Instancias");
+  };
+
+  const openCreateInstanceFlow = () => {
+    setInstanceBrowser(null);
+    setRequestedLibraryNonce(n => n + 1);
+    setRequestedCreateNonce(n => n + 1);
+    setPage("Instancias");
+  };
+
+  const showRightRail = layoutMode === "modern" && !instanceBrowser && (page === "Home" || page === "Instancias");
+
+  return (
+    <div className={`sk-app ${splashVisible ? (splashExiting ? "boot-entering" : "boot-hidden") : ""}`}>
+      {splashVisible && (
+        <SplashScreen progress={splashProgress} status={splashStatus} exiting={splashExiting} />
+      )}
+      <header className="sk-header">
+        <div className="sk-header-left" data-tauri-drag-region>
+          <div className="sk-logo-mark">
+            <NoxenLogoSvg />
+          </div>
+          <span className="sk-brand-title">Noxen 0.1.0</span>
+          <span className="sk-beta-badge">Beta</span>
+        </div>
+
+        <div className="sk-header-drag" data-tauri-drag-region />
+
+        <div className="sk-header-right">
+          <button
+            className="sk-header-btn"
+            onClick={() => showToast("Diagnóstico rápido: launcher operativo", true)}
+            title="Reportar problema"
+          >
+            <Bug size={14} />
+          </button>
+          <button className="sk-header-btn" onClick={() => { setInstanceBrowser(null); setSkinsInitialTab("accounts"); setPage("Skins"); }}>
+            <Heart size={13} />
+            <span>{username || "Player"}</span>
+          </button>
+
+          <div className="sk-win-controls">
+            <button
+              className="sk-win-btn"
+              onClick={() => getCurrentWindow().minimize().catch(() => {})}
+              aria-label="Minimizar"
+            >
+              <span><Minus size={14} /></span>
+            </button>
+            <button
+              className="sk-win-btn"
+              onClick={() => getCurrentWindow().toggleMaximize().catch(() => {})}
+              aria-label="Maximizar"
+            >
+              <span><Square size={11} /></span>
+            </button>
+            <button
+              className="sk-win-btn close"
+              onClick={() => getCurrentWindow().close().catch(() => {})}
+              aria-label="Cerrar"
+            >
+              <span><X size={14} /></span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="sk-workspace">
+        <aside className="sk-left-rail">
+          <button
+            className="sk-profile-avatar"
+            onClick={() => {
+              setInstanceBrowser(null);
+              setSkinsInitialTab("accounts");
+              setPage("Skins");
+            }}
+            title={`Cuenta: ${username} (clic para gestionar cuentas)`}
+          >
+            {activeAccount.headDataUrl ? (
+              <img src={activeAccount.headDataUrl} alt={username} />
+            ) : (
+              <PixelFallbackAvatar />
+            )}
+          </button>
+
+          <div className="sk-rail-divider" />
+
+          <nav className="sk-rail-nav">
+            <button
+              className={`sk-rail-item ${page === "Home" ? "active" : ""}`}
+              data-tooltip="Inicio"
+              onClick={() => { setInstanceBrowser(null); setPage("Home"); }}
+            >
+              <LayoutGrid size={19} strokeWidth={1.7} />
+            </button>
+            <button
+              className={`sk-rail-item ${page === "Mods" ? "active" : ""}`}
+              data-tooltip="Centro de contenido"
+              onClick={() => { setInstanceBrowser(null); setPage("Mods"); }}
+            >
+              <PackageSearch size={19} strokeWidth={1.7} />
+            </button>
+            <button
+              className={`sk-rail-item ${page === "Skins" ? "active" : ""}`}
+              data-tooltip="Skins y cuentas"
+              onClick={() => {
+                setInstanceBrowser(null);
+                setSkinsInitialTab("skins");
+                setPage("Skins");
+              }}
+            >
+              <Shirt size={19} strokeWidth={1.7} />
+            </button>
+            <button
+              className={`sk-rail-item ${page === "Instancias" ? "active" : ""}`}
+              data-tooltip="Biblioteca"
+              onClick={openLibraryRoot}
+            >
+              <Archive size={19} strokeWidth={1.7} />
+            </button>
+          </nav>
+
+          <div className="sk-rail-divider" />
+
+          <button
+            className="sk-rail-item"
+            data-tooltip="Nueva instancia"
+            onClick={openCreateInstanceFlow}
+          >
+            <Plus size={19} strokeWidth={1.7} />
+          </button>
+
+          <div className="sk-rail-divider" />
+
+          <div className="sk-quick-instances">
+            {instances.slice(0, 6).map(item => {
+              const customImg = customIcons[item.id];
+              const preset = getPresetMeta(item.icon_preset);
+              return (
+                <button
+                  key={item.id}
+                  className={`sk-quick-instance ${
+                    page === "Instancias" && item.name === instance ? "active" : ""
+                  }`}
+                  style={
+                    customImg
+                      ? { padding: 0, overflow: "hidden" }
+                      : { background: preset.bg, color: preset.fg }
+                  }
+                  onMouseEnter={e => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setQuickTip({
+                      label: `${item.name} (${item.loader} ${item.version})`,
+                      top: r.top + r.height / 2,
+                      left: r.right + 12
+                    });
+                  }}
+                  onMouseLeave={() => setQuickTip(null)}
+                  onClick={() => {
+                    setQuickTip(null);
+                    handleQuickInstanceClick(item);
+                  }}
+                >
+                  {customImg ? (
+                    <img
+                      src={customImg}
+                      alt={item.name}
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
+                  ) : (
+                    item.name.trim().charAt(0).toUpperCase() || preset.short
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="sk-rail-bottom">
+            <div className="sk-rail-divider" />
+            <button
+              className={`sk-rail-item ${settingsOpen ? "active" : ""}`}
+              data-tooltip="Ajustes"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings size={19} strokeWidth={1.7} />
+            </button>
+          </div>
+        </aside>
+
+        {page === "Mods" ? (
+          <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex" }}>
+            <ModsPage
+              version={version}
+              loader={selectedLoader}
+              instances={instances}
+              onBack={() => setPage("Home")}
+              onToast={msg => showToast(msg)}
+              onInstancesUpdated={() => {
+                invoke<InstanceSummary[]>("load_instances")
+                  .then(setInstances)
+                  .catch(() => {});
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            {page === "Instancias" && instanceBrowser && (
+              <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex" }}>
+                <InstanceContentBrowser
+                  instance={instanceBrowser.instance}
+                  customIcon={customIcons[instanceBrowser.instance.id] ?? null}
+                  initialKind={instanceBrowser.initialKind}
+                  installedItems={instanceBrowser.installedItems}
+                  onInstalled={newItem => {
+                    try {
+                      const map = JSON.parse(localStorage.getItem("noxen-instance-content") || "{}");
+                      const list = map[instanceBrowser.instance.id] ?? [];
+                      map[instanceBrowser.instance.id] = [newItem, ...list];
+                      localStorage.setItem("noxen-instance-content", JSON.stringify(map));
+                    } catch {
+                      // Ignora fallo de storage
+                    }
+                    setInstanceBrowser(prev =>
+                      prev ? { ...prev, installedItems: [newItem, ...prev.installedItems] } : prev
+                    );
+                    window.dispatchEvent(new CustomEvent("noxen-content-updated"));
+                  }}
+                  onBack={() => setInstanceBrowser(null)}
+                  onToast={msg => showToast(msg)}
+                />
+              </div>
+            )}
+
+            <div
+              className="sk-center-frame"
+              style={page === "Instancias" && instanceBrowser ? { display: "none" } : undefined}
+            >
+              <main className="sk-center">
+                {page === "Home" && (
+                  <HomePage
+                    username={username}
+                    instances={instances}
+                    onNavigate={target => {
+                      if (target === "Ajustes") setSettingsOpen(true);
+                      else if (target === "Instancias") openLibraryRoot();
+                      else setPage(target);
+                    }}
+                    onOpenInstance={handleQuickInstanceClick}
+                  />
+                )}
+
+                {page === "Skins" && (
+                  <SkinsPage
+                    instances={instances}
+                    initialTab={skinsInitialTab}
+                    onToast={msg => showToast(msg)}
+                  />
+                )}
+
+                {page === "Instancias" && (
+                  <InstancesPage
+                    selectedName={instance}
+                    requestedInstanceId={requestedInstanceId}
+                    requestedInstanceNonce={requestedInstanceNonce}
+                    requestedLibraryNonce={requestedLibraryNonce}
+                    requestedCreateNonce={requestedCreateNonce}
+                    onSelect={(name, selectedVersion, loader) => {
+                      setInstance(name);
+                      setVersion(`${loader} ${selectedVersion}`);
+                      setSelectedLoader(loader);
+                    }}
+                    onPlayInstance={handlePlayInstance}
+                    onToast={msg => showToast(msg)}
+                    launchingId={launchingId}
+                    launchStatus={launchStatus}
+                    onInstancesChange={list => setInstances(list)}
+                    onOpenContentBrowser={(inst, initialKind, installedItems) =>
+                      setInstanceBrowser({ instance: inst, initialKind, installedItems })
+                    }
+                  />
+                )}
+              </main>
+            </div>
+          </>
+        )}
+
+        {showRightRail && (
+          <aside className="sk-right-rail">
+            <div className="sk-news-panel">
+              <div className="sk-right-heading">
+                <div>
+                  <Newspaper size={15} />
+                  <span>Noticias</span>
+                </div>
+                <button
+                  className="sk-right-refresh"
+                  onClick={() => {
+                    void loadMojangNews();
+                    showToast("Noticias actualizadas");
+                  }}
+                  title="Actualizar noticias"
+                >
+                  <RefreshCw size={13} />
+                </button>
+              </div>
+
+              <div className="sk-news-list">
+                {news.map(item => (
+                  <div key={item.id} className="sk-news-item">
+                    <div className="sk-news-thumb">
+                      {item.imageUrl ? (
+                        <img src={item.imageUrl} alt={item.title} loading="lazy" />
+                      ) : (
+                        <span>{item.tag}</span>
+                      )}
+                    </div>
+                    <div className="sk-news-copy">
+                      <strong>{item.title}</strong>
+                      <span>{item.date}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="sk-hub-card">
+              <div className="sk-hub-top">
+                <div className="sk-hub-brand">
+                  <Sparkles size={15} />
+                  <span>Noxen Hub</span>
+                </div>
+                <button
+                  className="sk-hub-arrow"
+                  onClick={() => { setInstanceBrowser(null); setPage("Mods"); }}
+                  title="Explorar herramientas y contenido"
+                >
+                  <ArrowUpRight size={14} />
+                </button>
+              </div>
+              <p>
+                Descubre mods, paquetes de recursos, skins y las últimas noticias de Minecraft, todo
+                en un solo lugar.
+              </p>
+            </div>
+
+            <SocialIconsBar
+              onMods={() => setPage("Mods")}
+              onToast={msg => showToast(msg)}
+            />
+          </aside>
+        )}
+      </div>
+
+      {settingsOpen && (
+        <SettingsModal
+          username={username}
+          onChangeUsername={newName => {
+            const st = loadAccountsState();
+            saveAccountsState({
+              ...st,
+              accounts: st.accounts.map(a =>
+                a.id === activeAccount.id ? { ...a, username: newName } : a
+              )
+            });
+          }}
+          onClose={() => {
+            setLayoutMode(loadUiSettings().layoutMode);
+            setSettingsOpen(false);
+          }}
+          onToast={msg => {
+            setLayoutMode(loadUiSettings().layoutMode);
+            showToast(msg, true);
+          }}
+        />
+      )}
+
+      {quickTip && (
+        <div
+          className="sk-floating-tooltip"
+          style={{ top: quickTip.top, left: quickTip.left }}
+        >
+          {quickTip.label}
+        </div>
+      )}
+
+      {toast && (
+        <div className="sk-toast" role="status">
+          <div className="sk-toast-left">
+            <CheckCircle2 size={16} />
+            <span>{toast}</span>
+          </div>
+          <button className="sk-toast-close" onClick={() => setToast(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

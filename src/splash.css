@@ -1,0 +1,213 @@
+/* === PANTALLA DE CARGA INICIAL (SPLASH + TRANSICIÓN CINEMÁTICA) === */
+.nx-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(680px circle at 50% 44%, rgba(var(--nx-accent-rgb), 0.17), transparent 64%),
+    radial-gradient(420px circle at 50% 56%, rgba(var(--nx-accent-rgb), 0.08), transparent 70%),
+    #05060a;
+  user-select: none;
+  opacity: 1;
+  transform: scale(1);
+  will-change: opacity, transform;
+  transition:
+    opacity 0.42s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.46s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nx-splash.exiting {
+  opacity: 0;
+  transform: scale(1.045);
+  pointer-events: none;
+}
+
+.nx-splash-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.nx-splash-logo-stage {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  will-change: transform, opacity;
+  transition:
+    transform 0.44s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.32s ease;
+}
+
+.nx-splash.exiting .nx-splash-logo-stage {
+  transform: scale(1.22) translateY(-6px);
+  opacity: 0;
+}
+
+.nx-splash-aura {
+  position: absolute;
+  inset: -14px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(var(--nx-accent-rgb), 0.36), transparent 68%);
+  filter: blur(14px);
+  animation: nx-splash-breathe 2.2s ease-in-out infinite;
+  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.35s ease;
+}
+
+.nx-splash.exiting .nx-splash-aura {
+  transform: scale(1.8);
+  opacity: 0;
+}
+
+.nx-splash-orbit {
+  position: absolute;
+  inset: 0;
+  border-radius: 28px;
+  border: 1.5px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 24px rgba(var(--nx-accent-rgb), 0.14);
+}
+
+.nx-splash-orbit::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 30px;
+  padding: 1.5px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(var(--nx-accent-rgb), 0.95) 65deg,
+    transparent 130deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: nx-splash-spin 1.35s linear infinite;
+}
+
+.nx-splash-logo-box {
+  position: relative;
+  z-index: 2;
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  border: 1px solid rgba(var(--nx-accent-rgb), 0.38);
+  background: linear-gradient(155deg, rgba(22, 24, 36, 0.95), rgba(10, 11, 17, 0.96));
+  display: grid;
+  place-items: center;
+  color: var(--nx-accent);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.65),
+    0 0 28px rgba(var(--nx-accent-rgb), 0.22);
+  animation: nx-splash-float 2.2s ease-in-out infinite;
+}
+
+.nx-splash-logo-box svg {
+  filter: drop-shadow(0 0 12px rgba(var(--nx-accent-rgb), 0.5));
+}
+
+.nx-splash-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.24s ease;
+}
+
+.nx-splash.exiting .nx-splash-brand {
+  transform: translateY(10px) scale(0.96);
+  opacity: 0;
+}
+
+.nx-splash-title {
+  margin: 0;
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  color: var(--nx-text);
+}
+
+.nx-splash-track {
+  width: 170px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.nx-splash-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--nx-accent), var(--nx-accent-hover));
+  box-shadow: 0 0 12px rgba(var(--nx-accent-rgb), 0.75);
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nx-splash-status {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--nx-text-muted);
+  letter-spacing: 0.02em;
+}
+
+/* === REVELADO CINEMÁTICO DEL MENÚ DE INICIO === */
+.sk-app.boot-hidden .sk-header {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0);
+}
+
+.sk-app.boot-hidden .sk-sidebar {
+  opacity: 0;
+  transform: translate3d(-18px, 0, 0) scale(0.975);
+}
+
+.sk-app.boot-hidden .sk-center-frame {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0) scale(0.975);
+}
+
+.sk-app.boot-hidden .sk-right-rail {
+  opacity: 0;
+  transform: translate3d(18px, 0, 0) scale(0.975);
+}
+
+.sk-app.boot-entering .sk-header,
+.sk-app.boot-entering .sk-sidebar,
+.sk-app.boot-entering .sk-center-frame,
+.sk-app.boot-entering .sk-right-rail {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  will-change: transform, opacity;
+  transition:
+    transform 0.48s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.36s ease;
+}
+
+.sk-app.boot-entering .sk-header { transition-delay: 0.03s; }
+.sk-app.boot-entering .sk-sidebar { transition-delay: 0.05s; }
+.sk-app.boot-entering .sk-center-frame { transition-delay: 0.08s; }
+.sk-app.boot-entering .sk-right-rail { transition-delay: 0.12s; }
+
+@keyframes nx-splash-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes nx-splash-breathe {
+  0%, 100% { opacity: 0.65; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes nx-splash-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}

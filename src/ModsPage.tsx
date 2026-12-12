@@ -1,0 +1,1129 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { loadUiSettings } from "./settingsStore";
+import SkSelect from "./SkSelect";
+import ProjectDetailView, { type ProjectVersionItem } from "./ProjectDetailView";
+import { listen } from "@tauri-apps/api/event";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUpDown,
+  Box,
+  Boxes,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Filter,
+  Hammer,
+  LayoutGrid,
+  List,
+  LoaderCircle,
+  Package,
+  Palette,
+  ScrollText,
+  Search,
+  Sparkles,
+  User,
+  X
+} from "lucide-react";
+import {
+  getPresetMeta,
+  loadCustomIcons,
+  saveInstanceCustomIcon
+} from "./instanceIcons";
+
+type ModrinthProject = {
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  categories: string[];
+  downloads: number;
+  icon_url: string | null;
+  gallery: string[];
+  featured_gallery: string | null;
+  author: string;
+};
+
+type ModrinthSearchResponse = {
+  hits: ModrinthProject[];
+  total_hits: number;
+};
+
+type ModVersion = {
+  id: string;
+  version_number: string;
+  version_type: string;
+  game_versions: string[];
+  loaders: string[];
+  downloads: number;
+  date_published: string;
+  primary_filename?: string | null;
+};
+
+type Instance = {
+  id: string;
+  name: string;
+  version: string;
+  loader: string;
+  icon_preset?: string;
+};
+
+type StoredContentItem = {
+  id: string;
+  projectId?: string;
+  curseforgeId?: string;
+  versionId?: string;
+  slug?: string;
+  source?: "modrinth" | "curseforge";
+  datePublished?: string;
+  name: string;
+  author: string;
+  versionLabel: string;
+  fileName: string;
+  enabled: boolean;
+  type: "mod" | "resourcepack" | "datapack" | "shader";
+  iconUrl?: string | null;
+  description?: string;
+  gameVersions?: string[];
+  loaders?: string[];
+};
+
+type ModpackInstallResult = {
+  instance: Instance;
+  installed_files: string[];
+  message: string;
+};
+
+type Props = {
+  version: string;
+  loader: string;
+  instances: Instance[];
+  onBack?: () => void;
+  onToast?: (msg: string) => void;
+  onInstancesUpdated?: () => void;
+};
+
+type ContentKind = "modpack" | "mod" | "resourcepack" | "shader" | "datapack";
+
+const PAGE_SIZE = 21;
+
+const CONTENT_TYPES: { id: ContentKind; label: string; icon: typeof Boxes }[] = [
+  { id: "modpack", label: "Modpack", icon: Boxes },
+  { id: "mod", label: "Mod", icon: Box },
+  { id: "resourcepack", label: "Resource Pack", icon: Palette },
+  { id: "shader", label: "Shader", icon: Sparkles },
+  { id: "datapack", label: "Data Pack", icon: Package }
+];
+
+const CATEGORIES = [
+  { id: "adventure", label: "Adventure" },
+  { id: "challenging", label: "Challenging" },
+  { id: "combat", label: "Combat" },
+  { id: "kitchen-sink", label: "Kitchen Sink" },
+  { id: "lightweight", label: "Lightweight" },
+  { id: "magic", label: "Magic" },
+  { id: "multiplayer", label: "Multiplayer" },
+  { id: "optimization", label: "Optimization" },
+  { id: "quests", label: "Quests" },
+  { id: "technology", label: "Tech" },
+  { id: "decoration", label: "Decoration" },
+  { id: "utility", label: "Utility" }
+];
+
+const POPULAR_VERSIONS = [
+  "26.4", "26.3", "26.2", "26.1.2", "26.1.1", "26.1",
+  "1.21.11", "1.21.10", "1.21.8", "1.21.5", "1.21.4",
+  "1.21.1", "1.20.4", "1.20.1", "1.19.2", "1.18.2", "1.16.5", "1.12.2"
+];
+
+function ModrinthLogo() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2a10 10 0 1 0 10 10" />
+      <path d="M12 6a6 6 0 1 0 6 6" />
+      <path d="M15.5 8.5 19 5" />
+    </svg>
+  );
+}
+
+function CurseForgeLogo() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M4 7h11.5l3.5-2v4.5c0 2.1-1.6 3.5-3.6 3.5h-1.8l1.6 5H8.8l1.3-5H7.2C5.2 13 4 11.4 4 9.5V7z" />
+    </svg>
+  );
+}
+
+function NeoForgeIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 5l4 3h6l4-3-1 8-6 6-6-6-1-8z" />
+      <circle cx="9.5" cy="12" r="1" fill="#f97316" />
+      <circle cx="14.5" cy="12" r="1" fill="#f97316" />
+    </svg>
+  );
+}
+
+function QuiltIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c084fc" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="4" y="4" width="7" height="7" rx="1.5" />
+      <rect x="13" y="4" width="7" height="7" rx="1.5" />
+      <rect x="4" y="13" width="7" height="7" rx="1.5" />
+      <path d="M16.5 13.5v6M13.5 16.5h6" />
+    </svg>
+  );
+}
+
+const LOADER_OPTIONS = [
+  { id: "fabric", label: "Fabric", renderIcon: () => <ScrollText size={14} color="#eab308" /> },
+  { id: "forge", label: "Forge", renderIcon: () => <Hammer size={14} color="#3b82f6" /> },
+  { id: "neoforge", label: "NeoForge", renderIcon: () => <NeoForgeIcon /> },
+  { id: "quilt", label: "Quilt", renderIcon: () => <QuiltIcon /> }
+];
+
+function formatDownloads(num: number): string {
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return String(num);
+}
+
+function getPageNumbers(current: number, total: number): (number | "...")[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  if (current <= 4) return [1, 2, 3, 4, 5, "...", total];
+  if (current >= total - 3) return [1, "...", total - 4, total - 3, total - 2, total - 1, total];
+  return [1, "...", current - 1, current, current + 1, "...", total];
+}
+
+function normalizeModKey(v: string): string {
+  return v.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function matchProjectInItems(
+  project: ModrinthProject,
+  items: StoredContentItem[]
+): StoredContentItem | undefined {
+  const pid = project.project_id.toLowerCase();
+  const s = normalizeModKey(project.slug || "");
+  const t = normalizeModKey(project.title || "");
+  return items.find(it => {
+    if (it.projectId?.toLowerCase() === pid || it.curseforgeId?.toLowerCase() === pid) return true;
+    const is = normalizeModKey(it.slug || "");
+    const ina = normalizeModKey(it.name || "");
+    return (s && is && s === is) || (t && ina && t === ina) || (s && ina && s === ina);
+  });
+}
+
+const toggleInList = (list: string[], val: string) =>
+  list.includes(val) ? list.filter(x => x !== val) : [...list, val];
+
+function findRecommendedVersion(
+  versions: ModVersion[],
+  inst: Instance,
+  kind: ContentKind
+): { match: ModVersion | null; reason: string | null } {
+  if (kind === "mod" && inst.loader.toLowerCase() === "vanilla") {
+    return {
+      match: null,
+      reason: "Vanilla no soporta mods (requiere Fabric, Forge, NeoForge o Quilt)"
+    };
+  }
+
+  const instLoader = inst.loader.toLowerCase();
+  const candidates = versions.filter(v => {
+    const verOk = v.game_versions.includes(inst.version);
+    if (!verOk) return false;
+    if (kind === "mod") {
+      const vLoaders = v.loaders.map(l => l.toLowerCase());
+      return vLoaders.includes(instLoader) || (instLoader === "quilt" && vLoaders.includes("fabric"));
+    }
+    return true;
+  });
+
+  if (candidates.length === 0) {
+    return {
+      match: null,
+      reason: `No hay versión publicada para Minecraft ${inst.version}`
+    };
+  }
+
+  const release = candidates.find(v => v.version_type === "release");
+  return { match: release ?? candidates[0], reason: null };
+}
+
+function getUniqueInstanceName(baseTitle: string, existing: Instance[]): string {
+  const clean = baseTitle.trim() || "Modpack";
+  if (!existing.some(i => i.name.toLowerCase() === clean.toLowerCase())) {
+    return clean;
+  }
+  let counter = 2;
+  while (existing.some(i => i.name.toLowerCase() === `${clean} (${counter})`.toLowerCase())) {
+    counter++;
+  }
+  return `${clean} (${counter})`;
+}
+
+export default function ModsPage({
+  version,
+  loader: _loader,
+  instances,
+  onBack,
+  onToast,
+  onInstancesUpdated
+}: Props) {
+  const initialVersion = version.match(/\d+\.\d+(?:\.\d+)?/)?.[0] ?? "";
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
+  const [contentType, setContentType] = useState<ContentKind>("modpack");
+  const [query, setQuery] = useState("");
+  const [selectedVersion, setSelectedVersion] = useState("");
+  const [selectedLoaders, setSelectedLoaders] = useState<string[]>([]);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [sortMode, setSortMode] = useState("downloads");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const [mods, setMods] = useState<ModrinthProject[]>([]);
+  const [totalHits, setTotalHits] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const [pendingMod, setPendingMod] = useState<ModrinthProject | null>(null);
+  const [detailProject, setDetailProject] = useState<ModrinthProject | null>(null);
+  const [modVersions, setModVersions] = useState<ModVersion[]>([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [installingInstanceId, setInstallingInstanceId] = useState<string | null>(null);
+  const [installingModpackId, setInstallingModpackId] = useState<string | null>(null);
+  const [installingModpackTitle, setInstallingModpackTitle] = useState("");
+  const [installProgressText, setInstallProgressText] = useState("");
+  const [installMessage, setInstallMessage] = useState("");
+  const [installError, setInstallError] = useState(false);
+
+  const [installedMap, setInstalledMap] = useState<Record<string, StoredContentItem[]>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("noxen-instance-content") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  const customIcons = useMemo(() => loadCustomIcons(), [instances]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen<string>("install-progress", event => {
+      setInstallProgressText(event.payload);
+    }).then(fn => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  const versionOptions = useMemo(
+    () => Array.from(new Set([...(initialVersion ? [initialVersion] : []), ...POPULAR_VERSIONS])),
+    [initialVersion]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError("");
+      const cfKey = loadUiSettings().curseforgeApiKey || null;
+      try {
+        const res =
+          source === "curseforge"
+            ? await invoke<ModrinthSearchResponse>("search_curseforge_paged", {
+                projectType: contentType,
+                query: query.trim(),
+                versions: selectedVersion ? [selectedVersion] : [],
+                loaders: contentType === "mod" || contentType === "modpack" ? selectedLoaders : [],
+                sortIndex: sortMode,
+                offset: (currentPage - 1) * PAGE_SIZE,
+                limit: PAGE_SIZE,
+                apiKey: cfKey
+              })
+            : await invoke<ModrinthSearchResponse>("search_modrinth_paged", {
+                projectType: contentType,
+                query: query.trim(),
+                versions: selectedVersion ? [selectedVersion] : [],
+                loaders: contentType === "mod" || contentType === "modpack" ? selectedLoaders : [],
+                categories: selectedCategories,
+                sortIndex: sortMode,
+                offset: (currentPage - 1) * PAGE_SIZE,
+                limit: PAGE_SIZE
+              });
+        if (active) {
+          setMods(res.hits);
+          setTotalHits(res.total_hits);
+        }
+      } catch (err) {
+        if (active) {
+          setError(String(err));
+          setMods([]);
+          setTotalHits(0);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 200);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [source, contentType, query, selectedVersion, selectedLoaders, selectedCategories, sortMode, currentPage]);
+
+  const goToPage = (pageNum: number) => {
+    setCurrentPage(pageNum);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const clearFilters = () => {
+    setSource("modrinth");
+    setContentType("modpack");
+    setSelectedVersion("");
+    setSelectedLoaders([]);
+    setSelectedCategories([]);
+    setQuery("");
+    setCurrentPage(1);
+  };
+
+  const installModpackAuto = async (mod: ModrinthProject) => {
+    if (installingModpackId) return;
+    setInstallingModpackId(mod.project_id);
+    setInstallingModpackTitle(mod.title);
+    setInstallProgressText("Consultando última versión...");
+    setError("");
+
+    try {
+      const cfKey = loadUiSettings().curseforgeApiKey || null; const versions = await invoke<ModVersion[]>(source === "curseforge" ? "get_curseforge_versions" : "get_modrinth_versions", { ...(source === "curseforge" ? { apiKey: cfKey } : {}),
+        projectId: mod.project_id
+      });
+      const sorted = [...versions].sort(
+        (a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || "")
+      );
+      const latest = sorted.find(v => v.version_type === "release") ?? sorted[0];
+      if (!latest) {
+        throw new Error("Este modpack no tiene versiones disponibles.");
+      }
+
+      const instanceName = getUniqueInstanceName(mod.title, instances);
+      const res = await invoke<ModpackInstallResult>(source === "curseforge" ? "install_curseforge_modpack" : "install_modrinth_modpack", { ...(source === "curseforge" ? { fileId: latest.id, apiKey: cfKey } : { versionId: latest.id }),
+        projectId: mod.project_id,
+        versionId: latest.id,
+        instanceName
+      });
+
+      if (mod.icon_url) {
+        saveInstanceCustomIcon(res.instance.id, mod.icon_url);
+      }
+
+      const storedMods: StoredContentItem[] = res.installed_files.map((fname, idx) => ({
+        id: `${res.instance.id}-${idx}-${fname}`,
+        name: fname.replace(/\.jar$/i, ""),
+        author: mod.title,
+        description: "Incluido en el modpack",
+        versionLabel: res.instance.version,
+        fileName: fname,
+        enabled: true,
+        type: "mod",
+        iconUrl: null
+      }));
+
+      const nextMap = { ...installedMap, [res.instance.id]: storedMods };
+      setInstalledMap(nextMap);
+      localStorage.setItem("noxen-instance-content", JSON.stringify(nextMap));
+      try {
+        const mpMap = JSON.parse(localStorage.getItem("noxen-instance-modpack-v1") || "{}");
+        mpMap[res.instance.id] = {
+          source,
+          projectId: mod.project_id,
+          versionId: latest.id,
+          versionNumber: latest.version_number,
+          mcVersion: res.instance.version,
+          loader: res.instance.loader,
+          title: mod.title,
+          datePublished: latest.date_published,
+          iconUrl: mod.icon_url
+        };
+        localStorage.setItem("noxen-instance-modpack-v1", JSON.stringify(mpMap));
+      } catch {}
+      onInstancesUpdated?.();
+      onToast?.(
+        `Modpack "${res.instance.name}" (${res.instance.loader} ${res.instance.version}) instalado`
+      );
+    } catch (err) {
+      setError(`Error instalando ${mod.title}: ${String(err)}`);
+      onToast?.(`Error al instalar ${mod.title}`);
+    } finally {
+      setInstallingModpackId(null);
+      setInstallingModpackTitle("");
+      setInstallProgressText("");
+    }
+  };
+
+  const handleCardAction = async (mod: ModrinthProject) => {
+    if (contentType === "modpack") {
+      await installModpackAuto(mod);
+      return;
+    }
+
+    setPendingMod(mod);
+    setModVersions([]);
+    setInstallingInstanceId(null);
+    setInstallMessage("");
+    setInstallError(false);
+    setLoadingVersions(true);
+
+    try {
+      const cfKey = loadUiSettings().curseforgeApiKey || null; const versions = await invoke<ModVersion[]>(source === "curseforge" ? "get_curseforge_versions" : "get_modrinth_versions", { ...(source === "curseforge" ? { apiKey: cfKey } : {}),
+        projectId: mod.project_id
+      });
+      const sorted = [...versions].sort(
+        (a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || "")
+      );
+      setModVersions(sorted);
+    } catch (err) {
+      setInstallError(true);
+      setInstallMessage(String(err));
+    } finally {
+      setLoadingVersions(false);
+    }
+  };
+
+  const installIntoInstanceAuto = async (inst: Instance, recommended: ModVersion) => {
+    if (!pendingMod || installingInstanceId) return;
+    setInstallingInstanceId(inst.id);
+    setInstallError(false);
+    setInstallMessage("");
+
+    try {
+      const cfKey = loadUiSettings().curseforgeApiKey || null;
+      if (source === "curseforge") {
+        await invoke<string>("install_curseforge_file", {
+          projectId: pendingMod.project_id,
+          fileId: recommended.id,
+          instanceId: inst.id,
+          contentType,
+          apiKey: cfKey
+        });
+      } else {
+        await invoke<string>("install_modrinth_mod", {
+          projectId: pendingMod.project_id,
+          versionId: recommended.id,
+          instanceId: inst.id,
+          contentType
+        });
+      }
+
+      const itemType: StoredContentItem["type"] =
+        contentType === "resourcepack"
+          ? "resourcepack"
+          : contentType === "shader"
+          ? "shader"
+          : contentType === "datapack"
+          ? "datapack"
+          : "mod";
+
+      const newItem: StoredContentItem = {
+        id: `${pendingMod.project_id}-${recommended.id}-${Date.now()}`,
+        projectId: pendingMod.project_id,
+        curseforgeId: source === "curseforge" ? pendingMod.project_id : undefined,
+        versionId: recommended.id,
+        slug: pendingMod.slug,
+        source,
+        datePublished: recommended.date_published,
+        name: pendingMod.title,
+        author: pendingMod.author,
+        description: pendingMod.description,
+        versionLabel: recommended.version_number,
+        fileName: recommended.primary_filename || `${pendingMod.slug}-${recommended.version_number}.jar`,
+        enabled: true,
+        type: itemType,
+        iconUrl: pendingMod.icon_url,
+        gameVersions: recommended.game_versions,
+        loaders: recommended.loaders
+      };
+
+      const nextMap = {
+        ...installedMap,
+        [inst.id]: [newItem, ...(installedMap[inst.id] ?? [])]
+      };
+      setInstalledMap(nextMap);
+      localStorage.setItem("noxen-instance-content", JSON.stringify(nextMap));
+      onToast?.(`${pendingMod.title} (${recommended.version_number}) instalado en ${inst.name}`);
+    } catch (err) {
+      setInstallError(true);
+      setInstallMessage(String(err));
+    } finally {
+      setInstallingInstanceId(null);
+    }
+  };
+
+  const activeTypeLabel = CONTENT_TYPES.find(t => t.id === contentType)?.label ?? "Modpack";
+  const totalPages = Math.max(1, Math.ceil(totalHits / PAGE_SIZE));
+  const startItem = totalHits === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const endItem = Math.min(currentPage * PAGE_SIZE, totalHits);
+  const pageNumbers = getPageNumbers(currentPage, totalPages);
+
+  const installModpackVersion = async (mod: ModrinthProject, ver: ProjectVersionItem) => {
+    if (installingModpackId) return;
+    setInstallingModpackId(mod.project_id);
+    setInstallingModpackTitle(mod.title);
+    setInstallProgressText(`Instalando ${ver.version_number}...`);
+    try {
+      const cfKey = loadUiSettings().curseforgeApiKey || null;
+      const instanceName = getUniqueInstanceName(mod.title, instances);
+      const res = await invoke<ModpackInstallResult>(
+        source === "curseforge" ? "install_curseforge_modpack" : "install_modrinth_modpack",
+        {
+          ...(source === "curseforge" ? { fileId: ver.id, apiKey: cfKey } : { versionId: ver.id }),
+          projectId: mod.project_id,
+          versionId: ver.id,
+          instanceName
+        }
+      );
+      if (mod.icon_url) saveInstanceCustomIcon(res.instance.id, mod.icon_url);
+      const storedMods: StoredContentItem[] = res.installed_files.map((fname, idx) => ({
+        id: `${res.instance.id}-${idx}-${fname}`,
+        name: fname.replace(/\.jar$/i, ""),
+        author: mod.title,
+        description: "Incluido en el modpack",
+        versionLabel: res.instance.version,
+        fileName: fname,
+        enabled: true,
+        type: "mod",
+        iconUrl: null
+      }));
+      const nextMap = { ...installedMap, [res.instance.id]: storedMods };
+      setInstalledMap(nextMap);
+      localStorage.setItem("noxen-instance-content", JSON.stringify(nextMap));
+      onInstancesUpdated?.();
+      onToast?.(`Modpack "${res.instance.name}" (${ver.version_number}) instalado`);
+    } catch (err) {
+      onToast?.(`Error al instalar ${mod.title}: ${String(err)}`);
+    } finally {
+      setInstallingModpackId(null);
+      setInstallingModpackTitle("");
+      setInstallProgressText("");
+    }
+  };
+
+  return (
+    <>
+    {detailProject ? (
+      <ProjectDetailView
+        project={detailProject}
+        source={source}
+        contentTypeLabel={activeTypeLabel}
+        isModpack={contentType === "modpack"}
+        installing={installingModpackId === detailProject.project_id}
+        onInstallDefault={() => void handleCardAction(detailProject)}
+        onInstallVersion={
+          contentType === "modpack"
+            ? async ver => { await installModpackVersion(detailProject, ver); }
+            : undefined
+        }
+        onBack={() => setDetailProject(null)}
+      />
+    ) : (
+    <div className="sk-content-shell">
+      <div className="sk-content-main" ref={scrollContainerRef}>
+        <div className="sk-content-inner">
+          {onBack && (
+            <button type="button" className="sk-back-link" onClick={onBack}>
+              <ArrowLeft size={15} /> Volver
+            </button>
+          )}
+
+          <header className="sk-content-header">
+            <div>
+              <h1>Centro de contenido</h1>
+              <p>Busca e instala increíbles modpacks, mods y recursos</p>
+            </div>
+          </header>
+
+          <label className="sk-content-search">
+            <Search size={17} />
+            <input
+              value={query}
+              onChange={e => {
+                setQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder={`Buscar ${activeTypeLabel.toLowerCase()}...`}
+            />
+            {query && (
+              <button
+                type="button"
+                className="sk-action-icon"
+                onClick={() => {
+                  setQuery("");
+                  setCurrentPage(1);
+                }}
+                aria-label="Limpiar búsqueda"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </label>
+
+          <div className="sk-content-toolbar">
+            <div className="sk-content-count">
+              {activeTypeLabel} <span>({totalHits.toLocaleString("es-CO")} resultados)</span>
+            </div>
+
+            <div className="sk-lib-controls">
+              <SkSelect
+                size="sm"
+                icon={<ArrowUpDown size={13} />}
+                minWidth={145}
+                value={sortMode}
+                onChange={val => {
+                  setSortMode(val);
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: "downloads", label: "Descargas" },
+                  { value: "relevance", label: "Relevancia" },
+                  { value: "follows", label: "Seguidores" },
+                  { value: "newest", label: "Recientes" },
+                  { value: "updated", label: "Actualizados" }
+                ]}
+              />
+
+              <div className="sk-lib-view-toggle">
+                <button
+                  type="button"
+                  className={viewMode === "grid" ? "active" : ""}
+                  onClick={() => setViewMode("grid")}
+                  title="Cuadrícula"
+                >
+                  <LayoutGrid size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === "list" ? "active" : ""}
+                  onClick={() => setViewMode("list")}
+                  title="Lista"
+                >
+                  <List size={15} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {error && <div className="nx-inline-error">{error}</div>}
+
+          {false ? (
+            <div className="nx-empty-library">
+              <h3>CurseForge</h3>
+              <p>
+                La integración directa con CurseForge estará disponible próximamente. Cambia a{" "}
+                <strong>Modrinth</strong> en el panel derecho para explorar e instalar ahora mismo.
+              </p>
+              <button
+                type="button"
+                className="sk-add-btn"
+                onClick={() => setSource("modrinth")}
+              >
+                Usar Modrinth
+              </button>
+            </div>
+          ) : loading ? (
+            <div className="mods-loading">
+              <LoaderCircle className="mods-spinner" size={26} />
+              <span>Buscando en {source === "curseforge" ? "CurseForge" : "Modrinth"}...</span>
+            </div>
+          ) : mods.length > 0 ? (
+            <>
+              <div className={`sk-browser-grid ${viewMode}`}>
+                {mods.map(mod => {
+                  const banner = mod.featured_gallery || mod.gallery?.[0] || null;
+                  const isBusyMod =
+                    pendingMod?.project_id === mod.project_id && !!installingInstanceId;
+                  const isBusyPack = installingModpackId === mod.project_id;
+                  const isBusyCard = isBusyMod || isBusyPack;
+
+                  return (
+                    <div
+                      key={mod.project_id}
+                      role="button"
+                      tabIndex={0}
+                      className="sk-browser-card"
+                      onClick={() => setDetailProject(mod)}
+                      onKeyDown={e => { if (e.key === "Enter") setDetailProject(mod); }}
+                    >
+                      <div className="sk-browser-banner">
+                        {banner && <img src={banner} alt={mod.title} loading="lazy" />}
+                        <span className="sk-source-pill">{source === "curseforge" ? "CF" : "M"}</span>
+                        <div className="sk-browser-icon">
+                          {mod.icon_url ? (
+                            <img src={mod.icon_url} alt={mod.title} loading="lazy" />
+                          ) : (
+                            <Package size={20} />
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="sk-browser-body">
+                        <div className="sk-browser-top-row">
+                          <strong>{mod.title}</strong>
+                          <span>
+                            <Download size={12} /> {formatDownloads(mod.downloads)}
+                          </span>
+                        </div>
+                        <p className="sk-browser-desc">{mod.description}</p>
+                        <div className="sk-browser-footer">
+                          <span className="sk-browser-author">
+                            <User size={12} /> {mod.author}
+                          </span>
+                          <button
+                            type="button"
+                            className="sk-card-install-pill"
+                            disabled={!!installingModpackId && !isBusyPack}
+                            onClick={e => {
+                              e.stopPropagation();
+                              void handleCardAction(mod);
+                            }}
+                          >
+                            {isBusyCard ? (
+                              <>
+                                <LoaderCircle className="mods-spinner" size={12} /> Instalando...
+                              </>
+                            ) : (
+                              <>
+                                <Download size={11} /> Instalar
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="sk-pagination-bar">
+                <div className="sk-pagination-info">
+                  Mostrando{" "}
+                  <strong>
+                    {startItem}-{endItem}
+                  </strong>{" "}
+                  de <strong>{totalHits.toLocaleString("es-CO")}</strong>
+                </div>
+
+                <div className="sk-pagination-controls">
+                  <button
+                    type="button"
+                    className="sk-page-btn"
+                    disabled={currentPage <= 1}
+                    onClick={() => goToPage(currentPage - 1)}
+                    aria-label="Página anterior"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+
+                  {pageNumbers.map((p, idx) =>
+                    p === "..." ? (
+                      <span key={`e-${idx}`} className="sk-page-ellipsis">
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`sk-page-btn ${currentPage === p ? "active" : ""}`}
+                        onClick={() => goToPage(p)}
+                      >
+                        {p}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    className="sk-page-btn"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => goToPage(currentPage + 1)}
+                    aria-label="Página siguiente"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="nx-empty-library">
+              <h3>Sin resultados</h3>
+              <p>Prueba ajustando los filtros o términos de búsqueda.</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <aside className="sk-filters-rail">
+        <div className="sk-filters-head">
+          <div>
+            <Filter size={15} />
+            <span>Filtros</span>
+          </div>
+          <button type="button" className="sk-clear-filters-btn" onClick={clearFilters}>
+            <X size={12} /> Limpiar
+          </button>
+        </div>
+
+        <div className="sk-filter-section">
+          <span className="sk-filter-label">Fuente</span>
+          <div className="sk-source-switch">
+            <button
+              type="button"
+              className={source === "modrinth" ? "active" : ""}
+              onClick={() => {
+                setSource("modrinth");
+                setCurrentPage(1);
+              }}
+            >
+              <ModrinthLogo />
+              <span>Modrinth</span>
+            </button>
+            <button
+              type="button"
+              className={source === "curseforge" ? "active" : ""}
+              onClick={() => {
+                setSource("curseforge");
+                setCurrentPage(1);
+              }}
+            >
+              <CurseForgeLogo />
+              <span>CurseForge</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="sk-filter-section">
+          <span className="sk-filter-label">Tipo de contenido</span>
+          <div className="sk-filter-pills">
+            {CONTENT_TYPES.map(item => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`sk-filter-pill ${contentType === item.id ? "active" : ""}`}
+                  onClick={() => {
+                    setContentType(item.id);
+                    setCurrentPage(1);
+                  }}
+                >
+                  <Icon size={13} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="sk-filter-section">
+          <span className="sk-filter-label">Versión del juego</span>
+          <SkSelect
+            fullWidth
+            searchable
+            value={selectedVersion}
+            onChange={val => {
+              setSelectedVersion(val);
+              setCurrentPage(1);
+            }}
+            options={[
+              { value: "", label: "Cualquier versión" },
+              ...versionOptions.map(v => ({ value: v, label: v }))
+            ]}
+          />
+        </div>
+
+        <div className="sk-filter-section">
+          <span className="sk-filter-label">Cargadores de mods</span>
+          <div className="sk-filter-pills">
+            {LOADER_OPTIONS.map(ld => (
+              <button
+                key={ld.id}
+                type="button"
+                className={`sk-filter-pill ${selectedLoaders.includes(ld.id) ? "active" : ""}`}
+                onClick={() => {
+                  setSelectedLoaders(old => toggleInList(old, ld.id));
+                  setCurrentPage(1);
+                }}
+              >
+                {ld.renderIcon()}
+                <span>{ld.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sk-filter-section" style={{ borderBottom: "none", marginBottom: 0 }}>
+          <span className="sk-filter-label">Categorías</span>
+          <div className="sk-filter-pills">
+            {CATEGORIES.map(cat => (
+              <button
+                key={cat.id}
+                type="button"
+                className={`sk-filter-pill ${selectedCategories.includes(cat.id) ? "active" : ""}`}
+                onClick={() => {
+                  setSelectedCategories(old => toggleInList(old, cat.id));
+                  setCurrentPage(1);
+                }}
+              >
+                <span>{cat.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+    </div>
+    )}
+      {installingModpackId && (
+        <div className="sk-modpack-progress">
+          <LoaderCircle className="mods-spinner" size={16} />
+          <span>
+            {installingModpackTitle}: {installProgressText || "Preparando descarga..."}
+          </span>
+        </div>
+      )}
+
+      {pendingMod && contentType !== "modpack" && (
+        <div
+          className="sk-modal-backdrop"
+          onClick={() => !installingInstanceId && setPendingMod(null)}
+        >
+          <div className="sk-pick-modal" onClick={e => e.stopPropagation()}>
+            <div className="sk-pick-head">
+              <div className="sk-pick-title-wrap">
+                <div className="sk-pick-mod-icon">
+                  {pendingMod.icon_url ? (
+                    <img src={pendingMod.icon_url} alt={pendingMod.title} />
+                  ) : (
+                    <Package size={20} />
+                  )}
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <h2>Instalar &ldquo;{pendingMod.title}&rdquo;</h2>
+                  <p>Elige una instancia para instalar automáticamente la versión recomendada</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="sk-modal-close"
+                disabled={!!installingInstanceId}
+                onClick={() => setPendingMod(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="sk-pick-list">
+              {loadingVersions ? (
+                <div className="mods-loading" style={{ minHeight: 140 }}>
+                  <LoaderCircle className="mods-spinner" size={22} />
+                  <span>Comprobando compatibilidad con tus instancias...</span>
+                </div>
+              ) : instances.length === 0 ? (
+                <div className="sk-code-box">No tienes instancias creadas todavía.</div>
+              ) : (
+                instances.map(inst => {
+                  const preset = getPresetMeta(inst.icon_preset);
+                  const customImg = customIcons[inst.id];
+                  const matchedInInst = matchProjectInItems(pendingMod, installedMap[inst.id] ?? []);
+                  const isInstalled = !!matchedInInst;
+                  const installedSrc =
+                    matchedInInst?.source ||
+                    (matchedInInst?.projectId && /^\d+$/.test(matchedInInst.projectId)
+                      ? "curseforge"
+                      : "modrinth");
+                  const { match, reason } = findRecommendedVersion(
+                    modVersions,
+                    inst,
+                    contentType
+                  );
+                  const isBusy = installingInstanceId === inst.id;
+                  const disabled = isInstalled || !match || !!installingInstanceId;
+
+                  return (
+                    <button
+                      key={inst.id}
+                      type="button"
+                      className="sk-pick-row"
+                      disabled={disabled}
+                      onClick={() => {
+                        if (match) void installIntoInstanceAuto(inst, match);
+                      }}
+                    >
+                      <div className="sk-pick-row-left">
+                        <div
+                          className="sk-pick-inst-icon"
+                          style={{ background: preset.bg, color: preset.fg }}
+                        >
+                          {customImg ? (
+                            <img src={customImg} alt={inst.name} />
+                          ) : (
+                            <span>{preset.short}</span>
+                          )}
+                        </div>
+                        <div className="sk-pick-inst-info">
+                          <strong>{inst.name}</strong>
+                          <span>
+                            {inst.version} · {inst.loader}
+                          </span>
+                          {reason && (
+                            <span className="sk-pick-warn">
+                              <AlertTriangle size={12} /> {reason}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {isBusy ? (
+                        <LoaderCircle className="mods-spinner" size={16} />
+                      ) : isInstalled ? (
+                        <span
+                          className="sk-pick-installed"
+                          title={
+                            installedSrc !== source
+                              ? `Instalado desde ${installedSrc === "curseforge" ? "CurseForge" : "Modrinth"}`
+                              : "Instalado"
+                          }
+                        >
+                          <Check size={14} />
+                          <span>Instalado</span>
+                          {installedSrc !== source && (
+                            <span
+                              className={`sk-installed-src-icon ${installedSrc}`}
+                              aria-label={installedSrc === "curseforge" ? "CurseForge" : "Modrinth"}
+                            >
+                              {installedSrc === "curseforge" ? <CurseForgeLogo /> : <ModrinthLogo />}
+                            </span>
+                          )}
+                        </span>
+                      ) : match ? (
+                        <span className="sk-pick-action-hint">Instalar {match.version_number}</span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {installMessage && installError && (
+              <div className="nx-inline-error">{installMessage}</div>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

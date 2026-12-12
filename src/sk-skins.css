@@ -1,0 +1,390 @@
+/* === SKINS 3D Y CUENTAS (MINIMALISTA) === */
+.sk-skins-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sk-skins-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sk-skins-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sk-skins-title-wrap h1 {
+  margin: 0;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.sk-active-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nx-text-muted);
+}
+
+.sk-active-user-pill img {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  image-rendering: pixelated;
+}
+
+.sk-skins-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sk-sync-pill-btn {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  background: rgba(16, 30, 26, 0.5);
+  color: #6ee7b7;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: 0.14s ease;
+}
+
+.sk-sync-pill-btn:hover {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(16, 38, 32, 0.72);
+}
+
+.sk-skins-grid {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.sk-skin-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* === VISOR 3D LIMPIO === */
+.sk-skin-stage {
+  position: relative;
+  height: 375px;
+  border-radius: 16px;
+  border: 1px solid var(--nx-border);
+  background:
+    radial-gradient(62% 55% at 50% 44%, rgba(var(--nx-accent-rgb), 0.16), rgba(11, 12, 18, 0.92) 74%),
+    #0a0b10;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sk-skin-stage canvas {
+  display: block;
+  cursor: grab;
+  margin-bottom: 18px;
+}
+
+.sk-skin-stage canvas:active {
+  cursor: grabbing;
+}
+
+.sk-stage-dock {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(12, 13, 20, 0.86);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.sk-stage-dock button {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--nx-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sk-stage-dock button:hover {
+  color: var(--nx-text);
+}
+
+.sk-stage-dock button.active {
+  background: var(--nx-accent-soft);
+  color: #ffffff;
+}
+
+.sk-stage-dock-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--nx-border);
+  margin: 0 2px;
+}
+
+/* === ACCIONES MINIMALISTAS DE SKIN Y CAPA === */
+.sk-skin-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sk-upload-btn {
+  position: relative;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--nx-accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.sk-upload-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.sk-cape-box {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.sk-cape-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--nx-text-muted);
+}
+
+.sk-cape-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sk-cape-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--nx-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: 0.14s ease;
+}
+
+.sk-cape-pill:hover {
+  color: var(--nx-text);
+  border-color: var(--nx-border-strong);
+}
+
+.sk-cape-pill.active {
+  border-color: var(--nx-accent);
+  background: var(--nx-accent-soft);
+  color: #ffffff;
+}
+
+.sk-cape-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* === GRID MINIMALISTA DE SKINS OFICIALES === */
+.sk-presets-panel {
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sk-presets-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sk-presets-head strong {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.sk-presets-head span {
+  font-size: 11.5px;
+  color: var(--nx-text-dim);
+}
+
+.sk-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sk-preset-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--nx-text-muted);
+  transition: 0.15s ease;
+}
+
+.sk-preset-tile:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+  transform: translateY(-2px);
+}
+
+.sk-preset-tile.active {
+  border-color: var(--nx-accent);
+  background: rgba(var(--nx-accent-rgb), 0.14);
+  color: #ffffff;
+}
+
+.sk-preset-tile img {
+  height: 116px;
+  width: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+}
+
+.sk-preset-tile span {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* === CUENTAS MINIMALISTA === */
+.sk-acc-create-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sk-acc-create-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--nx-text);
+  font-size: 13px;
+}
+
+.sk-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sk-acc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.02);
+  transition: 0.14s ease;
+}
+
+.sk-acc-row.active {
+  border-color: var(--nx-accent-border);
+  background: rgba(var(--nx-accent-rgb), 0.1);
+}
+
+.sk-acc-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sk-acc-head {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--nx-border-strong);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.sk-acc-head img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+@media (max-width: 920px) {
+  .sk-skins-grid {
+    grid-template-columns: 1fr;
+  }
+}

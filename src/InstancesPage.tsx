@@ -1,0 +1,2681 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { openPath } from "@tauri-apps/plugin-opener";
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowUpCircle,
+  ArrowUpDown,
+  Box,
+  Boxes,
+  Calendar,
+  CheckSquare,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Folder,
+  FolderOpen,
+  Gamepad2,
+  Globe,
+  GripVertical,
+  Image,
+  Layers,
+  LayoutGrid,
+  List,
+  LoaderCircle,
+  MoreVertical,
+  Package,
+  Palette,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Terminal,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  X
+} from "lucide-react";
+import CreateInstanceModal from "./CreateInstanceModal";
+import SkSelect from "./SkSelect";
+import IconPickerModal from "./IconPickerModal";
+import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
+import InstanceSettingsModal, {
+  InstanceItem,
+  MinecraftVersion
+} from "./InstanceSettingsModal";
+import InstanceTabsContent from "./InstanceTabsContent";
+import {
+  getPresetMeta,
+  loadCustomIcons,
+  saveInstanceCustomIcon
+} from "./instanceIcons";
+import { loadUiSettings } from "./settingsStore";
+import { bootCache } from "./preloadCache";
+
+type InstanceModpackMeta = {
+  source: "modrinth" | "curseforge";
+  projectId: string;
+  versionId: string;
+  versionNumber: string;
+  mcVersion: string;
+  loader: string;
+  title: string;
+  datePublished?: string;
+  iconUrl?: string | null;
+};
+
+type ModpackUpdateInfo = {
+  source: "modrinth" | "curseforge";
+  projectId: string;
+  versionId: string;
+  versionNumber: string;
+  mcVersion: string;
+  loaders: string[];
+  datePublished: string;
+};
+
+type ModVersion = {
+  id: string;
+  version_number: string;
+  version_type: string;
+  game_versions: string[];
+  loaders: string[];
+  date_published: string;
+  primary_filename?: string | null;
+  source?: "modrinth" | "curseforge";
+};
+
+type SearchResultLite = {
+  hits: { project_id: string; slug: string; title: string }[];
+};
+
+type AvailableUpdate = {
+  projectId: string;
+  versionId: string;
+  versionNumber: string;
+  fileName: string;
+  sha1: string;
+  source: "modrinth" | "curseforge";
+  datePublished?: string;
+  gameVersions?: string[];
+  loaders?: string[];
+};
+
+type DiskModInfo = {
+  file_name: string;
+  content_type: "mod" | "resourcepack" | "datapack" | "shader";
+  enabled: boolean;
+  sha1?: string | null;
+};
+
+export type InstanceLaunchStatus = {
+  instanceId: string;
+  phase: "installing" | "launching" | "running" | "error";
+  label: string;
+};
+
+type Props = {
+  selectedName: string;
+  requestedInstanceId?: string | null;
+  requestedInstanceNonce?: number;
+  requestedLibraryNonce?: number;
+  requestedCreateNonce?: number;
+  onSelect: (name: string, version: string, loader: string) => void;
+  onPlayInstance?: (inst: InstanceItem) => void;
+  onToast?: (msg: string) => void;
+  launchingId?: string | null;
+  launchStatus?: InstanceLaunchStatus | null;
+  onInstancesChange?: (list: InstanceItem[]) => void;
+  onOpenContentBrowser?: (
+    inst: InstanceItem,
+    initialKind: InstalledContentItem["type"],
+    installedItems: InstalledContentItem[]
+  ) => void;
+};
+
+type ViewMode = "grid" | "list";
+type SortMode = "lastPlayed" | "name" | "version";
+type InstanceTabId = "Contenido" | "Mundos" | "Galería" | "Archivos" | "Consola";
+
+interface TabPrefs {
+  order: InstanceTabId[];
+  visible: Record<InstanceTabId, boolean>;
+  favorite: InstanceTabId;
+}
+
+const DEFAULT_ORDER: InstanceTabId[] = ["Contenido", "Mundos", "Galería", "Archivos", "Consola"];
+
+const DEFAULT_TAB_PREFS: TabPrefs = {
+  order: DEFAULT_ORDER,
+  visible: {
+    Contenido: true,
+    Mundos: true,
+    "Galería": true,
+    Archivos: true,
+    Consola: false
+  },
+  favorite: "Contenido"
+};
+
+const TAB_ICONS: Record<InstanceTabId, typeof Layers> = {
+  Contenido: Layers,
+  Mundos: Globe,
+  "Galería": Image,
+  Archivos: Folder,
+  Consola: Terminal
+};
+
+function loadTabPrefs(): TabPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem("noxen-instance-tabs") || "null");
+    if (!raw) return DEFAULT_TAB_PREFS;
+    return {
+      order: Array.isArray(raw.order) && raw.order.length === 5 ? raw.order : DEFAULT_ORDER,
+      visible: { ...DEFAULT_TAB_PREFS.visible, ...(raw.visible || {}) },
+      favorite: raw.favorite || "Contenido"
+    };
+  } catch {
+    return DEFAULT_TAB_PREFS;
+  }
+}
+
+function getContentSubdir(type: InstalledContentItem["type"]): string {
+  if (type === "resourcepack") return "resourcepacks";
+  if (type === "shader") return "shaderpacks";
+  if (type === "datapack") return "datapacks";
+  return "mods";
+}
+
+function isModVersionCompatible(
+  v: Pick<ModVersion, "game_versions" | "loaders">,
+  inst: InstanceItem,
+  contentType: InstalledContentItem["type"]
+): boolean {
+  if (!v.game_versions.includes(inst.version)) return false;
+  if (contentType !== "mod") return true;
+  const instLoader = inst.loader.toLowerCase();
+  if (instLoader === "vanilla") return false;
+  const vLoaders = v.loaders.map(l => l.toLowerCase());
+  return vLoaders.includes(instLoader) || (instLoader === "quilt" && vLoaders.includes("fabric"));
+}
+
+function getItemCompatibility(
+  item: InstalledContentItem,
+  inst: InstanceItem
+): { incompatible: boolean; reason: string } {
+  const instLoader = inst.loader.toLowerCase();
+  const itemLoaders = (item.loaders ?? []).map(l => l.toLowerCase());
+  const itemGameVersions = item.gameVersions ?? [];
+
+  if (item.type === "mod") {
+    if (instLoader === "vanilla") {
+      return {
+        incompatible: true,
+        reason: "La instancia usa Vanilla y no soporta mods"
+      };
+    }
+
+    const loaderOk =
+      itemLoaders.length === 0 ||
+      itemLoaders.includes(instLoader) ||
+      (instLoader === "quilt" && itemLoaders.includes("fabric"));
+
+    const verOk =
+      itemGameVersions.length === 0 || itemGameVersions.includes(inst.version);
+
+    if (!loaderOk && !verOk) {
+      return {
+        incompatible: true,
+        reason: `Para ${item.loaders?.join("/")} · MC ${itemGameVersions.slice(0, 2).join(", ")}`
+      };
+    }
+    if (!loaderOk) {
+      return {
+        incompatible: true,
+        reason: `Loader incorrecto (${item.loaders?.join("/")}, requiere ${inst.loader})`
+      };
+    }
+    if (!verOk) {
+      return {
+        incompatible: true,
+        reason: `Para MC ${itemGameVersions.slice(0, 2).join(", ")} (requiere ${inst.version})`
+      };
+    }
+  } else if (itemGameVersions.length > 0 && !itemGameVersions.includes(inst.version)) {
+    return {
+      incompatible: true,
+      reason: `Para MC ${itemGameVersions.slice(0, 2).join(", ")} (requiere ${inst.version})`
+    };
+  }
+
+  return { incompatible: false, reason: "" };
+}
+
+function normalizeMatchKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+const MODPACK_META_KEY = "noxen-instance-modpack-v1";
+
+function loadModpackMetaMap(): Record<string, InstanceModpackMeta> {
+  try {
+    return JSON.parse(localStorage.getItem(MODPACK_META_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveModpackMetaMap(map: Record<string, InstanceModpackMeta>): void {
+  try {
+    localStorage.setItem(MODPACK_META_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function isManagedModpackInstance(inst: InstanceItem, map: Record<string, InstanceModpackMeta>): boolean {
+  return !!map[inst.id] || inst.id.startsWith("mp-") || inst.id.startsWith("cf-");
+}
+
+function formatSourceLabel(src: "modrinth" | "curseforge"): string {
+  return src === "curseforge" ? "CurseForge" : "Modrinth";
+}
+
+function getItemSource(item: InstalledContentItem): "modrinth" | "curseforge" | null {
+  if (item.source === "curseforge" || item.source === "modrinth") return item.source;
+  if (item.projectId) return /^\d+$/.test(item.projectId) ? "curseforge" : "modrinth";
+  if (item.curseforgeId) return "curseforge";
+  return null;
+}
+
+function SourceCornerBadge({ source }: { source: "modrinth" | "curseforge" }) {
+  return (
+    <span
+      className={`sk-mod-source-badge ${source}`}
+      title={source === "curseforge" ? "Instalado desde CurseForge" : "Instalado desde Modrinth"}
+    >
+      {source === "curseforge" ? (
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M4 7h11.5l3.5-2v4.5c0 2.1-1.6 3.5-3.6 3.5h-1.8l1.6 5H8.8l1.3-5H7.2C5.2 13 4 11.4 4 9.5V7z" />
+        </svg>
+      ) : (
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 2a10 10 0 1 0 10 10" />
+          <path d="M12 6a6 6 0 1 0 6 6" />
+          <path d="M15.5 8.5 19 5" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+export default function InstancesPage({
+  selectedName,
+  requestedInstanceId,
+  requestedInstanceNonce,
+  requestedLibraryNonce,
+  requestedCreateNonce,
+  onSelect,
+  onPlayInstance,
+  onToast,
+  launchingId,
+  launchStatus,
+  onInstancesChange,
+  onOpenContentBrowser
+}: Props) {
+  const [instances, setInstances] = useState<InstanceItem[]>(() => bootCache.instances ?? []);
+  const [loaded, setLoaded] = useState(() => !!bootCache.instances);
+  const [error, setError] = useState("");
+  const [versions, setVersions] = useState<MinecraftVersion[]>(() => bootCache.versions ?? []);
+  const [versionsLoading, setVersionsLoading] = useState(() => !bootCache.versions);
+  const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
+
+  const [query, setQuery] = useState("");
+  const [view, setView] = useState<ViewMode>("grid");
+  const [sort, setSort] = useState<SortMode>("lastPlayed");
+  const [showForm, setShowForm] = useState(false);
+
+  const [activeInstanceId, setActiveInstanceId] = useState<string | null>(
+    requestedInstanceId ?? null
+  );
+  const [settingsModalInstance, setSettingsModalInstance] = useState<InstanceItem | null>(null);
+  const [iconPickerForInstance, setIconPickerForInstance] = useState<InstanceItem | null>(null);
+
+  const [tabPrefs, setTabPrefs] = useState<TabPrefs>(loadTabPrefs);
+  const [instanceTab, setInstanceTab] = useState<InstanceTabId>(tabPrefs.favorite);
+  const [tabsPopoverOpen, setTabsPopoverOpen] = useState(false);
+  const [draggedTab, setDraggedTab] = useState<InstanceTabId | null>(null);
+  const [dragOverTab, setDragOverTab] = useState<InstanceTabId | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  const [browsingStore, setBrowsingStore] = useState(false);
+  const [contentSearch, setContentSearch] = useState("");
+  const [contentTypeFilter, setContentTypeFilter] =
+    useState<InstalledContentItem["type"]>("mod");
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+
+  const [versionModalItem, setVersionModalItem] = useState<InstalledContentItem | null>(null);
+  const [itemVersions, setItemVersions] = useState<ModVersion[]>([]);
+  const [loadingItemVersions, setLoadingItemVersions] = useState(false);
+  const [switchingVersionId, setSwitchingVersionId] = useState<string | null>(null);
+  const [showAllVersionsInModal, setShowAllVersionsInModal] = useState(false);
+  const [enrichingIcons, setEnrichingIcons] = useState(false);
+  const [refreshingMods, setRefreshingMods] = useState(false);
+  const [updatesMap, setUpdatesMap] = useState<Record<string, AvailableUpdate>>(() => (requestedInstanceId ? bootCache.updatesByInstance[requestedInstanceId] ?? {} : {}));
+  const [updatingItemIds, setUpdatingItemIds] = useState<Record<string, boolean>>({});
+  const [updatingAll, setUpdatingAll] = useState(false);
+  const [modpackMetaMap, setModpackMetaMap] = useState<Record<string, InstanceModpackMeta>>(() => loadModpackMetaMap());
+  const [modpackUpdate, setModpackUpdate] = useState<ModpackUpdateInfo | null>(null);
+  const [updatingModpack, setUpdatingModpack] = useState(false);
+
+  const [installedByInstance, setInstalledByInstance] = useState<
+    Record<string, InstalledContentItem[]>
+  >(() => {
+    try {
+      return JSON.parse(localStorage.getItem("noxen-instance-content") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  const enrichedNamesRef = useRef<Set<string>>(new Set());
+  const checkSeqRef = useRef(0);
+
+  useEffect(() => {
+    localStorage.setItem("noxen-instance-tabs", JSON.stringify(tabPrefs));
+  }, [tabPrefs]);
+
+  useEffect(() => {
+    const syncIcons = () => setCustomIcons(loadCustomIcons());
+    window.addEventListener("noxen-icons-updated", syncIcons);
+    return () => window.removeEventListener("noxen-icons-updated", syncIcons);
+  }, []);
+
+  useEffect(() => {
+    if (requestedInstanceId) {
+      setActiveInstanceId(requestedInstanceId);
+      setInstanceTab(tabPrefs.favorite);
+      setBrowsingStore(false);
+      setMoreMenuOpen(false);
+      setTabsPopoverOpen(false);
+    }
+  }, [requestedInstanceId, requestedInstanceNonce]);
+
+  useEffect(() => {
+    if (requestedLibraryNonce) {
+      setActiveInstanceId(null);
+      setBrowsingStore(false);
+    }
+  }, [requestedLibraryNonce]);
+
+  useEffect(() => {
+    if (requestedCreateNonce) {
+      setShowForm(true);
+    }
+  }, [requestedCreateNonce]);
+
+  useEffect(() => {
+    localStorage.setItem("noxen-instance-content", JSON.stringify(installedByInstance));
+  }, [installedByInstance]);
+
+  useEffect(() => {
+    const syncContent = () => {
+      try {
+        setInstalledByInstance(JSON.parse(localStorage.getItem("noxen-instance-content") || "{}"));
+      } catch {
+        // Ignora errores de lectura
+      }
+    };
+    window.addEventListener("noxen-content-updated", syncContent);
+    return () => window.removeEventListener("noxen-content-updated", syncContent);
+  }, []);
+
+  useEffect(() => {
+    if (bootCache.instances) return;
+    let active = true;
+    invoke<InstanceItem[]>("load_instances")
+      .then(data => {
+        if (!active) return;
+        setInstances(data);
+        setLoaded(true);
+      })
+      .catch(err => {
+        if (active) setError(`No se pudieron cargar las instancias: ${String(err)}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (bootCache.versions) return;
+    let active = true;
+    setVersionsLoading(true);
+    invoke<MinecraftVersion[]>("get_minecraft_versions")
+      .then(data => {
+        if (active) setVersions(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setVersionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    onInstancesChange?.(instances);
+    invoke("save_instances", { instances }).catch(err =>
+      setError(`No se pudieron guardar los cambios: ${String(err)}`)
+    );
+  }, [instances, loaded]);
+
+  const activeInstance = useMemo(
+    () => instances.find(item => item.id === activeInstanceId) ?? null,
+    [instances, activeInstanceId]
+  );
+
+  const checkModpackUpdate = async (inst: InstanceItem) => {
+    let meta = modpackMetaMap[inst.id];
+    const cfKey = loadUiSettings().curseforgeApiKey || null;
+
+    if (!meta && inst.id.startsWith("cf-")) {
+      const m = inst.id.match(/^cf-(\d+)-/);
+      if (m) {
+        meta = {
+          source: "curseforge",
+          projectId: m[1],
+          versionId: "",
+          versionNumber: inst.version,
+          mcVersion: inst.version,
+          loader: inst.loader,
+          title: inst.name
+        };
+      }
+    } else if (!meta && inst.id.startsWith("mp-")) {
+      const m = inst.id.match(/^mp-([a-zA-Z0-9]+)-/);
+      const prefix = m?.[1] || "";
+      try {
+        const sr = await invoke<SearchResultLite>("search_modrinth_paged", {
+          projectType: "modpack",
+          query: inst.name,
+          versions: [],
+          loaders: [],
+          categories: [],
+          sortIndex: "relevance",
+          offset: 0,
+          limit: 8
+        });
+        const hit =
+          sr.hits.find(h => prefix && h.project_id.startsWith(prefix)) ||
+          sr.hits.find(h => normalizeMatchKey(h.title) === normalizeMatchKey(inst.name));
+        if (hit) {
+          meta = {
+            source: "modrinth",
+            projectId: hit.project_id,
+            versionId: "",
+            versionNumber: inst.version,
+            mcVersion: inst.version,
+            loader: inst.loader,
+            title: hit.title
+          };
+        }
+      } catch {}
+    }
+
+    if (!meta) {
+      setModpackUpdate(null);
+      return 0;
+    }
+
+    if (!modpackMetaMap[inst.id]) {
+      setModpackMetaMap(prev => {
+        const next = { ...prev, [inst.id]: meta! };
+        saveModpackMetaMap(next);
+        return next;
+      });
+    }
+
+    try {
+      const versionsList =
+        meta.source === "curseforge"
+          ? await invoke<ModVersion[]>("get_curseforge_versions", {
+              projectId: meta.projectId,
+              apiKey: cfKey
+            })
+          : await invoke<ModVersion[]>("get_modrinth_versions", {
+              projectId: meta.projectId
+            });
+
+      const sorted = [...versionsList].sort(
+        (a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || "")
+      );
+      const latest = sorted.find(v => v.version_type === "release") ?? sorted[0];
+      if (!latest) {
+        setModpackUpdate(null);
+        return 0;
+      }
+
+      const instTs = meta.datePublished ? Date.parse(meta.datePublished) : 0;
+      const latestTs = Date.parse(latest.date_published || "");
+      const latestMc = latest.game_versions[0] || inst.version;
+      const hasNewerMc =
+        latest.game_versions.length > 0 &&
+        !latest.game_versions.includes(inst.version) &&
+        latestMc.localeCompare(inst.version, undefined, { numeric: true }) > 0;
+      const isDifferentId = !!meta.versionId && latest.id !== meta.versionId;
+      const isNewerByDate = !meta.versionId && (hasNewerMc || (instTs > 0 && latestTs > instTs + 60_000));
+
+      if (isDifferentId || isNewerByDate || hasNewerMc) {
+        setModpackUpdate({
+          source: meta.source,
+          projectId: meta.projectId,
+          versionId: latest.id,
+          versionNumber: latest.version_number,
+          mcVersion: latestMc,
+          loaders: latest.loaders,
+          datePublished: latest.date_published
+        });
+        return 1;
+      }
+      setModpackUpdate(null);
+      return 0;
+    } catch {
+      setModpackUpdate(null);
+      return 0;
+    }
+  };
+
+  const applyModpackUpdate = async () => {
+    if (!activeInstance || !modpackUpdate || updatingModpack) return;
+    setUpdatingModpack(true);
+    try {
+      const cfKey = loadUiSettings().curseforgeApiKey || null;
+      const res = await invoke<{
+        instance: InstanceItem;
+        installed_files: string[];
+        message: string;
+      }>("update_modpack_instance", {
+        instanceId: activeInstance.id,
+        source: modpackUpdate.source,
+        projectId: modpackUpdate.projectId,
+        versionId: modpackUpdate.versionId,
+        apiKey: cfKey
+      });
+
+      setInstances(prev =>
+        prev.map(i =>
+          i.id === activeInstance.id
+            ? { ...i, version: res.instance.version, loader: res.instance.loader }
+            : i
+        )
+      );
+      onSelect(res.instance.name, res.instance.version, res.instance.loader);
+
+      setModpackMetaMap(prev => {
+        const current = prev[activeInstance.id];
+        const next = {
+          ...prev,
+          [activeInstance.id]: {
+            source: modpackUpdate.source,
+            projectId: modpackUpdate.projectId,
+            versionId: modpackUpdate.versionId,
+            versionNumber: modpackUpdate.versionNumber,
+            mcVersion: res.instance.version,
+            loader: res.instance.loader,
+            title: current?.title || res.instance.name,
+            datePublished: modpackUpdate.datePublished,
+            iconUrl: current?.iconUrl
+          }
+        };
+        saveModpackMetaMap(next);
+        return next;
+      });
+
+      const freshMods: InstalledContentItem[] = res.installed_files.map((fname, idx) => ({
+        id: `${activeInstance.id}-${idx}-${fname}`,
+        name: fname.replace(/\.jar$/i, ""),
+        author: activeInstance.name,
+        description: "Incluido en el modpack",
+        versionLabel: res.instance.version,
+        fileName: fname,
+        enabled: true,
+        type: "mod",
+        source: modpackUpdate.source,
+        iconUrl: null
+      }));
+      setInstalledByInstance(prev => ({ ...prev, [activeInstance.id]: freshMods }));
+      setModpackUpdate(null);
+      setUpdatesMap({});
+      void syncAndEnrichMods(activeInstance.id, true);
+      onToast?.(res.message);
+    } catch (err) {
+      onToast?.(`Error actualizando modpack: ${String(err)}`);
+    } finally {
+      setUpdatingModpack(false);
+    }
+  };
+
+  const checkModUpdates = async (inst: InstanceItem, list: InstalledContentItem[]) => {
+    const seq = ++checkSeqRef.current;
+    if (isManagedModpackInstance(inst, modpackMetaMap)) {
+      if (seq === checkSeqRef.current) {
+        bootCache.updatesByInstance[inst.id] = {};
+        setUpdatesMap({});
+      }
+      return await checkModpackUpdate(inst);
+    }
+    setModpackUpdate(null);
+    const typeItems = list.filter(it => it.type === contentTypeFilter);
+    const modItemsWithHash = typeItems.filter(it => !!it.sha1);
+    if (typeItems.length === 0 || (contentTypeFilter === "mod" && inst.loader.toLowerCase() === "vanilla")) {
+      if (seq === checkSeqRef.current) setUpdatesMap({});
+      return 0;
+    }
+
+    const loaders =
+      contentTypeFilter === "mod"
+        ? inst.loader.toLowerCase() === "quilt" ? ["quilt", "fabric"] : [inst.loader.toLowerCase()]
+        : contentTypeFilter === "shader" ? ["iris", "optifine"]
+        : contentTypeFilter === "datapack" ? ["datapack"] : ["minecraft"];
+
+    const nextUpdates: Record<string, AvailableUpdate> = {};
+    const publishLive = () => {
+      if (seq === checkSeqRef.current) {
+        setUpdatesMap({ ...nextUpdates });
+      }
+    };
+
+    const runModrinthCheck = async () => {
+      if (modItemsWithHash.length > 0) {
+        try {
+          const res = await fetch("https://api.modrinth.com/v2/version_files/update", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ hashes: modItemsWithHash.map(m => m.sha1), algorithm: "sha1", loaders, game_versions: [inst.version] })
+          });
+          if (res.ok) {
+            const data = (await res.json()) as Record<string, {
+              id?: string; project_id?: string; version_number?: string; date_published?: string;
+              game_versions?: string[]; loaders?: string[];
+              files?: { filename?: string; primary?: boolean; hashes?: { sha1?: string } }[];
+            }>;
+            modItemsWithHash.forEach(item => {
+              if (!item.sha1) return;
+              const latest = data[item.sha1];
+              if (!latest?.id || !latest.version_number) return;
+              const primaryFile = latest.files?.find(f => f.primary) ?? latest.files?.[0];
+              const newSha1 = primaryFile?.hashes?.sha1 ?? "";
+              if (latest.id !== item.versionId && (!newSha1 || newSha1.toLowerCase() !== item.sha1.toLowerCase())) {
+                const candidateTs = Date.parse(latest.date_published || "");
+                const existingTs = nextUpdates[item.id]?.datePublished ? Date.parse(nextUpdates[item.id].datePublished || "") : 0;
+                if (!nextUpdates[item.id] || candidateTs > existingTs) {
+                  nextUpdates[item.id] = {
+                    projectId: latest.project_id || (item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : ""),
+                    versionId: latest.id,
+                    versionNumber: latest.version_number,
+                    fileName: primaryFile?.filename || item.fileName,
+                    sha1: newSha1,
+                    source: "modrinth",
+                    datePublished: latest.date_published,
+                    gameVersions: latest.game_versions,
+                    loaders: latest.loaders
+                  };
+                }
+              }
+            });
+            publishLive();
+          }
+        } catch {}
+      }
+
+      const mrTargets = typeItems.slice(0, 40);
+      for (let idx = 0; idx < mrTargets.length; idx += 8) {
+        await Promise.all(mrTargets.slice(idx, idx + 8).map(async item => {
+          const incompat = getItemCompatibility(item, inst).incompatible;
+          if (nextUpdates[item.id] && !incompat) return;
+          let mrPid = item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : undefined;
+          if (!mrPid && (item.source === "curseforge" || incompat)) {
+            try {
+              const sr = await invoke<SearchResultLite>("search_modrinth_paged", {
+                projectType: item.type, query: item.slug || item.name, versions: [inst.version],
+                loaders: item.type === "mod" ? loaders : [], categories: [], sortIndex: "relevance", offset: 0, limit: 8
+              });
+              const key = normalizeMatchKey(item.slug || item.name);
+              mrPid = sr.hits.find(h => normalizeMatchKey(h.slug) === key || normalizeMatchKey(h.title) === key)?.project_id;
+            } catch {}
+          }
+          if (!mrPid || nextUpdates[item.id]) return;
+          try {
+            const vs = await invoke<ModVersion[]>("get_modrinth_versions", { projectId: mrPid });
+            const match = [...vs].sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""))
+              .find(v => isModVersionCompatible(v, inst, item.type));
+            if (match && match.id !== item.versionId) {
+              const baseFile = item.fileName.replace(/\.disabled$/i, "").toLowerCase();
+              const mFile = (match.primary_filename || `${item.slug || item.name}-${match.version_number}.jar`).toLowerCase();
+              const instTs = item.datePublished ? Date.parse(item.datePublished) : 0;
+              const matchTs = Date.parse(match.date_published || "");
+              const existingTs = nextUpdates[item.id]?.datePublished ? Date.parse(nextUpdates[item.id].datePublished || "") : 0;
+              if (mFile !== baseFile && (incompat || !instTs || matchTs > instTs + 60_000) && (!nextUpdates[item.id] || matchTs > existingTs + 60_000)) {
+                nextUpdates[item.id] = {
+                  projectId: mrPid, versionId: match.id, versionNumber: match.version_number,
+                  fileName: match.primary_filename || `${item.slug || item.name}-${match.version_number}.jar`,
+                  sha1: "", source: "modrinth", datePublished: match.date_published,
+                  gameVersions: match.game_versions, loaders: match.loaders
+                };
+              }
+            }
+          } catch {}
+        }));
+        publishLive();
+      }
+    };
+
+    const cfKey = loadUiSettings().curseforgeApiKey || null;
+    const foundCf: Record<string, string> = {};
+    const runCurseForgeCheck = async () => {
+      const cfTargets = [...typeItems.slice(0, 40)].sort((a, b) => {
+        const aKnown = a.curseforgeId || (a.source === "curseforge" ? "1" : "");
+        const bKnown = b.curseforgeId || (b.source === "curseforge" ? "1" : "");
+        return (bKnown ? 1 : 0) - (aKnown ? 1 : 0);
+      });
+
+      for (let idx = 0; idx < cfTargets.length; idx += 8) {
+        await Promise.all(cfTargets.slice(idx, idx + 8).map(async item => {
+          let cfPid = item.curseforgeId || (item.source === "curseforge" && item.projectId && /^\d+$/.test(item.projectId) ? item.projectId : undefined);
+          if (!cfPid) {
+            try {
+              const sr = await invoke<SearchResultLite>("search_curseforge_paged", {
+                projectType: item.type, query: item.name, versions: [inst.version],
+                loaders: item.type === "mod" ? loaders : [], sortIndex: "relevance", offset: 0, limit: 10, apiKey: cfKey
+              });
+              const key = normalizeMatchKey(item.slug || item.name);
+              const nameKey = normalizeMatchKey(item.name);
+              const hit = sr.hits.find(h => {
+                const hs = normalizeMatchKey(h.slug), ht = normalizeMatchKey(h.title);
+                return hs === key || ht === key || hs === nameKey || ht === nameKey;
+              });
+              if (hit) { cfPid = hit.project_id; foundCf[item.id] = cfPid; }
+            } catch {}
+          }
+          if (!cfPid) return;
+          try {
+            const cfVs = await invoke<ModVersion[]>("get_curseforge_versions", { projectId: cfPid, apiKey: cfKey });
+            const cfMatch = [...cfVs].sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""))
+              .find(v => isModVersionCompatible(v, inst, item.type));
+            if (!cfMatch || cfMatch.id === item.versionId) return;
+            const baseFile = item.fileName.replace(/\.disabled$/i, "").toLowerCase();
+            const cfFile = (cfMatch.primary_filename || `${item.slug || item.name}-${cfMatch.version_number}.jar`).toLowerCase();
+            if (cfFile === baseFile) return;
+            const incompat = getItemCompatibility(item, inst).incompatible;
+            const cfTs = Date.parse(cfMatch.date_published || "");
+            const instTs = item.datePublished ? Date.parse(item.datePublished) : 0;
+            const mrUpd = nextUpdates[item.id];
+            const mrTs = mrUpd?.datePublished ? Date.parse(mrUpd.datePublished) : 0;
+            if ((incompat || !instTs || cfTs > instTs + 60_000) && (!mrUpd || cfTs > mrTs + 60_000)) {
+              nextUpdates[item.id] = {
+                projectId: cfPid, versionId: cfMatch.id, versionNumber: cfMatch.version_number,
+                fileName: cfMatch.primary_filename || `${item.slug || item.name}-${cfMatch.version_number}.jar`,
+                sha1: "", source: "curseforge", datePublished: cfMatch.date_published,
+                gameVersions: cfMatch.game_versions, loaders: cfMatch.loaders
+              };
+            }
+          } catch {}
+        }));
+        publishLive();
+      }
+    };
+
+    await Promise.all([runModrinthCheck(), runCurseForgeCheck()]);
+
+    if (seq === checkSeqRef.current) {
+      publishLive();
+      if (Object.keys(foundCf).length > 0) {
+        setInstalledByInstance(prev => ({
+          ...prev,
+          [inst.id]: (prev[inst.id] ?? []).map(it => foundCf[it.id] ? { ...it, curseforgeId: foundCf[it.id] } : it)
+        }));
+      }
+    }
+    return Object.keys(nextUpdates).length;
+  };
+
+  const syncAndEnrichMods = async (instId: string, forceRefresh = false) => {
+    if (forceRefresh) {
+      setRefreshingMods(true);
+      enrichedNamesRef.current.clear();
+    }
+
+    try {
+      const diskMods = await invoke<DiskModInfo[]>("sync_instance_mods", { instanceId: instId });
+      const current = installedByInstance[instId] ?? [];
+      const byBaseFile = new Map<string, InstalledContentItem>();
+      const byPrefix = new Map<string, InstalledContentItem>();
+
+      current.forEach(it => {
+        const base = it.fileName.replace(/\.disabled$/i, "").toLowerCase();
+        byBaseFile.set(base, it);
+        const keyPrefix = (it.slug || it.name).toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (keyPrefix) byPrefix.set(keyPrefix, it);
+      });
+
+      const merged: InstalledContentItem[] = [];
+      const usedIds = new Set<string>();
+
+      diskMods.forEach(dm => {
+        const base = dm.file_name.replace(/\.disabled$/i, "").toLowerCase();
+        let existing = byBaseFile.get(base);
+        if (!existing) {
+          const cleanBase = base.replace(/\.(jar|zip)$/i, "").replace(/[^a-z0-9]/g, "");
+          for (const [pfx, candidate] of byPrefix.entries()) {
+            if (!usedIds.has(candidate.id) && pfx.length >= 3 && cleanBase.startsWith(pfx)) {
+              existing = candidate;
+              break;
+            }
+          }
+        }
+
+        if (existing) {
+          usedIds.add(existing.id);
+          const shaChanged = !!dm.sha1 && !!existing.sha1 && dm.sha1 !== existing.sha1;
+          merged.push({
+            ...existing,
+            fileName: dm.file_name,
+            enabled: dm.enabled,
+            sha1: dm.sha1 || existing.sha1,
+            versionId: shaChanged ? undefined : existing.versionId,
+            gameVersions: shaChanged ? undefined : existing.gameVersions,
+            loaders: shaChanged ? undefined : existing.loaders,
+            iconUrl: forceRefresh ? null : existing.iconUrl
+          });
+        } else {
+          const cleanName = base.replace(/\.(jar|zip)$/i, "");
+          merged.push({
+            id: `${instId}-${base}`,
+            name: cleanName,
+            author: "Local",
+            versionLabel: "Local",
+            fileName: dm.file_name,
+            enabled: dm.enabled,
+            type: dm.content_type,
+            iconUrl: null,
+            sha1: dm.sha1
+          });
+        }
+      });
+
+      const updatedSnapshot = diskMods.length > 0 ? merged : current;
+      if (diskMods.length > 0) {
+        setInstalledByInstance(prev => ({ ...prev, [instId]: merged }));
+      }
+
+      const targetInst = instances.find(i => i.id === instId);
+      if (targetInst) {
+        const count = await checkModUpdates(targetInst, updatedSnapshot);
+        if (forceRefresh) {
+          onToast?.(
+            count > 0
+              ? `Contenido actualizado · ${count} versiones correctas/actualizaciones disponibles`
+              : "Contenido e iconos actualizados · Todo al día"
+          );
+        }
+      }
+    } catch {
+      // Ignora si aún no existe la carpeta
+    } finally {
+      if (forceRefresh) {
+        window.setTimeout(() => setRefreshingMods(false), 350);
+      }
+    }
+  };
+
+  const applySingleUpdate = async (item: InstalledContentItem, update: AvailableUpdate, resyncAfter = true) => {
+    const pid = update.source === "curseforge"
+      ? update.projectId || item.curseforgeId || item.projectId
+      : update.projectId || item.projectId;
+    if (!activeInstance || !pid) return false;
+    setUpdatingItemIds(prev => ({ ...prev, [item.id]: true }));
+    try {
+      if (update.source === "curseforge") {
+        await invoke<string>("install_curseforge_file", {
+          projectId: pid, fileId: update.versionId, instanceId: activeInstance.id,
+          contentType: item.type, apiKey: loadUiSettings().curseforgeApiKey || null
+        });
+      } else {
+        await invoke<string>("install_modrinth_mod", {
+          projectId: pid, versionId: update.versionId, instanceId: activeInstance.id, contentType: item.type
+        });
+      }
+      if (item.fileName && item.fileName.toLowerCase() !== update.fileName.toLowerCase()) {
+        await invoke("delete_instance_entry", {
+          instanceId: activeInstance.id,
+          relativePath: `${getContentSubdir(item.type)}/${item.fileName}`
+        }).catch(() => {});
+      }
+      setInstalledByInstance(prev => ({
+        ...prev,
+        [activeInstance.id]: (prev[activeInstance.id] ?? []).map(it =>
+          it.id === item.id
+            ? {
+                ...it,
+                projectId: update.source === "modrinth" ? pid : it.projectId,
+                curseforgeId: update.source === "curseforge" ? pid : it.curseforgeId,
+                source: update.source,
+                datePublished: update.datePublished || it.datePublished,
+                versionId: update.versionId,
+                versionLabel: update.versionNumber,
+                fileName: update.fileName,
+                enabled: true,
+                sha1: update.sha1 || undefined,
+                gameVersions: update.gameVersions ?? [activeInstance.version],
+                loaders: update.loaders ?? [activeInstance.loader.toLowerCase()]
+              }
+            : it
+        )
+      }));
+      setUpdatesMap(prev => { const n = { ...prev }; delete n[item.id]; return n; });
+      if (resyncAfter) {
+        void syncAndEnrichMods(activeInstance.id, false);
+        onToast?.(`${item.name} actualizado desde ${formatSourceLabel(update.source)} a ${update.versionNumber} y archivo anterior eliminado`);
+      }
+      return true;
+    } catch (err) {
+      onToast?.(String(err));
+      return false;
+    } finally {
+      setUpdatingItemIds(prev => ({ ...prev, [item.id]: false }));
+    }
+  };
+
+  const applyAllUpdates = async () => {
+    if (!activeInstance || updatingAll) return;
+    const entries = (installedByInstance[activeInstance.id] ?? [])
+      .filter(it => it.type === contentTypeFilter)
+      .map(it => [it, updatesMap[it.id]] as const)
+      .filter((p): p is [InstalledContentItem, AvailableUpdate] => !!p[1] && !!(p[1].projectId || p[0].projectId || p[0].curseforgeId));
+    if (entries.length === 0) return;
+    setUpdatingAll(true);
+    let done = 0;
+    for (const [item, upd] of entries) { if (await applySingleUpdate(item, upd, false)) done++; }
+    setUpdatingAll(false);
+    await syncAndEnrichMods(activeInstance.id, false);
+    if (done > 0) onToast?.(done === 1 ? "1 mod corregido y archivo anterior eliminado" : `${done} mods corregidos y archivos anteriores eliminados`);
+  };
+
+  useEffect(() => {
+    if (!activeInstanceId) return;
+    void syncAndEnrichMods(activeInstanceId);
+  }, [activeInstanceId]);
+
+  const activeItemsList = activeInstanceId ? installedByInstance[activeInstanceId] ?? [] : [];
+  const activeItemsSignature = useMemo(
+    () =>
+      activeItemsList
+        .filter(it => it.type === contentTypeFilter)
+        .map(it => `${it.id}:${it.sha1 || ""}:${it.versionId || ""}:${it.projectId || ""}`)
+        .join("|"),
+    [activeItemsList, contentTypeFilter]
+  );
+
+  useEffect(() => {
+    if (!activeInstance) return;
+    const timer = window.setTimeout(() => {
+      void checkModUpdates(activeInstance, installedByInstance[activeInstance.id] ?? []);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeInstance?.id,
+    activeInstance?.version,
+    activeInstance?.loader,
+    contentTypeFilter,
+    activeItemsSignature
+  ]);
+
+  useEffect(() => {
+    if (!activeInstanceId) return;
+    const list = installedByInstance[activeInstanceId] ?? [];
+    const missing = list.filter(it => {
+      const cacheKey = `${activeInstanceId}:${it.id}:${it.sha1 || ""}`;
+      if (enrichedNamesRef.current.has(cacheKey)) return false;
+      const needsIcon = !it.iconUrl;
+      const needsMetaFromHash =
+        !!it.sha1 && (!it.versionId || !it.gameVersions || !it.loaders);
+      return needsIcon || needsMetaFromHash;
+    });
+    if (missing.length === 0) return;
+
+    let active = true;
+    const shouldShowSpinner = missing.some(it => !it.iconUrl);
+    if (shouldShowSpinner) setEnrichingIcons(true);
+
+    const fetchIcons = async () => {
+      missing.forEach(it =>
+        enrichedNamesRef.current.add(`${activeInstanceId}:${it.id}:${it.sha1 || ""}`)
+      );
+
+      const hashes = missing.map(m => m.sha1).filter((h): h is string => !!h);
+      const resolvedByHash = new Map<
+        string,
+        {
+          projectId: string;
+          versionId: string;
+          versionNumber: string;
+          gameVersions: string[];
+          loaders: string[];
+        }
+      >();
+
+      if (hashes.length > 0) {
+        try {
+          const vRes = await fetch("https://api.modrinth.com/v2/version_files", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ hashes, algorithm: "sha1" })
+          });
+          if (vRes.ok) {
+            const vMap = (await vRes.json()) as Record<
+              string,
+              {
+                id?: string;
+                project_id?: string;
+                version_number?: string;
+                game_versions?: string[];
+                loaders?: string[];
+              }
+            >;
+            Object.entries(vMap).forEach(([hash, ver]) => {
+              if (ver?.project_id) {
+                resolvedByHash.set(hash, {
+                  projectId: ver.project_id,
+                  versionId: ver.id || "",
+                  versionNumber: ver.version_number || "",
+                  gameVersions: Array.isArray(ver.game_versions) ? ver.game_versions : [],
+                  loaders: Array.isArray(ver.loaders) ? ver.loaders : []
+                });
+              }
+            });
+          }
+        } catch {
+          // Continúa con fallback
+        }
+      }
+
+      const projectIds = Array.from(
+        new Set([
+          ...missing.filter(m => !m.iconUrl && m.projectId).map(m => m.projectId as string),
+          ...Array.from(resolvedByHash.values()).map(v => v.projectId)
+        ])
+      );
+
+      const projectsMap = new Map<
+        string,
+        { id: string; slug: string; title: string; description: string; icon_url: string | null }
+      >();
+
+      if (projectIds.length > 0) {
+        try {
+          const pRes = await fetch(
+            `https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(projectIds))}`
+          );
+          if (pRes.ok) {
+            const pArr = await pRes.json();
+            if (Array.isArray(pArr)) {
+              pArr.forEach(p => {
+                if (p?.id) projectsMap.set(p.id, p);
+              });
+            }
+          }
+        } catch {
+          // Continúa con fallback
+        }
+      }
+
+      if (!active) return;
+
+      if (resolvedByHash.size > 0 || projectsMap.size > 0) {
+        setInstalledByInstance(prev => ({
+          ...prev,
+          [activeInstanceId]: (prev[activeInstanceId] ?? []).map(it => {
+            const hashInfo = it.sha1 ? resolvedByHash.get(it.sha1) : undefined;
+            const pid = it.projectId || hashInfo?.projectId;
+            const proj = pid ? projectsMap.get(pid) : undefined;
+            if (!hashInfo && !proj) return it;
+            return {
+              ...it,
+              projectId: proj?.id || pid || it.projectId,
+              versionId: hashInfo?.versionId || it.versionId,
+              slug: proj?.slug || it.slug,
+              name: proj?.title || it.name,
+              versionLabel: hashInfo?.versionNumber || it.versionLabel,
+              gameVersions:
+                hashInfo && hashInfo.gameVersions.length > 0
+                  ? hashInfo.gameVersions
+                  : it.gameVersions,
+              loaders:
+                hashInfo && hashInfo.loaders.length > 0 ? hashInfo.loaders : it.loaders,
+              iconUrl: proj?.icon_url || it.iconUrl,
+              description: proj?.description || it.description
+            };
+          })
+        }));
+      }
+
+      const stillMissing = missing.filter(it => {
+        if (it.iconUrl) return false;
+        const hashInfo = it.sha1 ? resolvedByHash.get(it.sha1) : undefined;
+        const pid = it.projectId || hashInfo?.projectId;
+        return !pid || !projectsMap.get(pid)?.icon_url;
+      });
+
+      for (const item of stillMissing.slice(0, 15)) {
+        const cleanQuery = item.name
+          .replace(/\.(jar|zip|disabled)$/gi, "")
+          .replace(/[-_+](mc|fabric|forge|neoforge|quilt|universal|client|common).*$/i, "")
+          .replace(/[-_+]\d.*$/, "")
+          .replace(/[-_+]+/g, " ")
+          .trim();
+        if (cleanQuery.length < 2) continue;
+
+        try {
+          const res = await fetch(
+            `https://api.modrinth.com/v2/search?query=${encodeURIComponent(cleanQuery)}&limit=1`
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          const hit = data?.hits?.[0];
+          if (!active || !hit) continue;
+          setInstalledByInstance(prev => ({
+            ...prev,
+            [activeInstanceId]: (prev[activeInstanceId] ?? []).map(it =>
+              it.id === item.id
+                ? {
+                    ...it,
+                    projectId: it.projectId || hit.project_id,
+                    slug: it.slug || hit.slug,
+                    name: it.author === "Local" ? hit.title : it.name,
+                    iconUrl: hit.icon_url || it.iconUrl,
+                    description: it.description || hit.description
+                  }
+                : it
+            )
+          }));
+        } catch {
+          // Ignora error puntual
+        }
+      }
+    };
+
+    void fetchIcons().finally(() => {
+      if (active) setEnrichingIcons(false);
+    });
+    return () => {
+      active = false;
+      setEnrichingIcons(false);
+    };
+  }, [activeInstanceId, installedByInstance]);
+
+  const visibleInstances = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    const result = instances.filter(item =>
+      `${item.name} ${item.version} ${item.loader}`.toLowerCase().includes(search)
+    );
+    if (sort === "name") result.sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === "version") {
+      result.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }));
+    }
+    return result;
+  }, [instances, query, sort]);
+
+  const handleCreateInstance = (payload: {
+    name: string;
+    version: string;
+    loader: string;
+    iconPreset: string;
+    customIconDataUrl: string | null;
+    launchAfterCreate: boolean;
+  }) => {
+    if (instances.some(item => item.name.toLowerCase() === payload.name.toLowerCase())) {
+      onToast?.("Ya existe una instancia con ese nombre");
+      return;
+    }
+
+    const newInstance: InstanceItem = {
+      id: crypto.randomUUID(),
+      name: payload.name,
+      version: payload.version,
+      loader: payload.loader,
+      java_path: null,
+      icon_preset: payload.iconPreset
+    };
+
+    if (payload.customIconDataUrl) {
+      saveInstanceCustomIcon(newInstance.id, payload.customIconDataUrl);
+    }
+
+    setInstances(current => [...current, newInstance]);
+    onSelect(newInstance.name, newInstance.version, newInstance.loader);
+    setActiveInstanceId(newInstance.id);
+    setInstanceTab(tabPrefs.favorite);
+    setBrowsingStore(false);
+    setShowForm(false);
+    onToast?.(`Instancia "${newInstance.name}" creada`);
+
+    if (payload.launchAfterCreate) {
+      onPlayInstance?.(newInstance);
+    }
+  };
+
+  const deleteInstance = (instance: InstanceItem) => {
+    if (instances.length === 1) {
+      onToast?.("Debes conservar al menos una instancia");
+      return;
+    }
+    if (!window.confirm(`¿Eliminar "${instance.name}" de tu biblioteca?`)) return;
+    const updated = instances.filter(item => item.id !== instance.id);
+    setInstances(updated);
+    if (activeInstanceId === instance.id) setActiveInstanceId(null);
+    if (selectedName === instance.name) {
+      onSelect(updated[0].name, updated[0].version, updated[0].loader);
+    }
+    onToast?.(`Instancia "${instance.name}" eliminada`);
+  };
+
+  const repairInstance = async (instance: InstanceItem) => {
+    onToast?.(`Verificando archivos de ${instance.name}...`);
+    try {
+      await invoke<string>("install_instance", {
+        version: instance.version,
+        loader: instance.loader
+      });
+      onToast?.(`Instancia "${instance.name}" reparada`);
+    } catch (err) {
+      onToast?.(`Error al reparar: ${String(err)}`);
+    }
+  };
+
+  const openInstanceFolder = async (inst: InstanceItem) => {
+    try {
+      const gameDir = await invoke<string>("get_game_directory");
+      const target = inst.id === "default" ? gameDir : `${gameDir}\\instances\\${inst.id}`;
+      await openPath(target).catch(() => openPath(gameDir));
+    } catch (err) {
+      onToast?.(String(err));
+    }
+  };
+
+  const duplicateInstance = (inst: InstanceItem) => {
+    const newId = crypto.randomUUID();
+    const copyName = `${inst.name} (Copia)`;
+    const cloned: InstanceItem = { ...inst, id: newId, name: copyName };
+    const customImg = customIcons[inst.id];
+    if (customImg) saveInstanceCustomIcon(newId, customImg);
+
+    const clonedItems = (installedByInstance[inst.id] ?? []).map(it => ({
+      ...it,
+      id: `${it.id}-copy-${Date.now()}`
+    }));
+    setInstalledByInstance(prev => ({ ...prev, [newId]: clonedItems }));
+    setInstances(prev => [...prev, cloned]);
+    onToast?.(`Instancia duplicada como "${copyName}"`);
+  };
+
+  const openChangeModVersion = async (item: InstalledContentItem) => {
+    setShowAllVersionsInModal(false);
+    setVersionModalItem(item);
+    setItemVersions([]);
+    setLoadingItemVersions(true);
+    try {
+      const isCf = item.source === "curseforge" || (!!item.projectId && /^\d+$/.test(item.projectId) && !item.sha1);
+      let pid = item.projectId;
+      let cfId = item.curseforgeId || (item.projectId && /^\d+$/.test(item.projectId) ? item.projectId : undefined);
+      let vid = item.versionId, vnum = item.versionLabel, gvs = item.gameVersions, lds = item.loaders;
+
+      if ((!vid || !pid || /^\d+$/.test(pid || "")) && item.sha1) {
+        try {
+          const hr = await fetch(`https://api.modrinth.com/v2/version_file/${encodeURIComponent(item.sha1)}?algorithm=sha1`);
+          if (hr.ok) {
+            const vd = (await hr.json()) as { id?: string; project_id?: string; version_number?: string; game_versions?: string[]; loaders?: string[] };
+            vid = vd.id || vid; pid = vd.project_id || pid; vnum = vd.version_number || vnum;
+            if (Array.isArray(vd.game_versions)) gvs = vd.game_versions;
+            if (Array.isArray(vd.loaders)) lds = vd.loaders;
+          }
+        } catch {}
+      }
+
+      if (isCf && cfId) {
+        const cfVs = await invoke<ModVersion[]>("get_curseforge_versions", { projectId: cfId, apiKey: loadUiSettings().curseforgeApiKey || null });
+        const sorted = [...cfVs].map(v => ({ ...v, source: "curseforge" as const })).sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""));
+        setVersionModalItem(prev => prev ? { ...prev, projectId: cfId, curseforgeId: cfId, source: "curseforge", versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : prev);
+        setItemVersions(sorted);
+        return;
+      }
+
+      if (!pid || /^\d+$/.test(pid)) {
+        const sr = await invoke<{ hits: { project_id: string }[] }>("search_modrinth_paged", {
+          projectType: item.type, query: item.name, versions: [], loaders: [], categories: [], sortIndex: "relevance", offset: 0, limit: 3
+        });
+        pid = sr.hits[0]?.project_id;
+      }
+      if (!pid) throw new Error("No se encontró el proyecto en Modrinth ni CurseForge.");
+
+      const vs = await invoke<ModVersion[]>("get_modrinth_versions", { projectId: pid });
+      const sorted = [...vs].map(v => ({ ...v, source: "modrinth" as const })).sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""));
+      if (activeInstanceId) {
+        setInstalledByInstance(prev => ({
+          ...prev,
+          [activeInstanceId]: (prev[activeInstanceId] ?? []).map(it => it.id === item.id ? { ...it, projectId: pid, curseforgeId: cfId || it.curseforgeId, versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : it)
+        }));
+      }
+      setVersionModalItem(prev => prev ? { ...prev, projectId: pid, curseforgeId: cfId || prev.curseforgeId, versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : prev);
+      setItemVersions(sorted);
+    } catch (err) {
+      onToast?.(String(err));
+      setVersionModalItem(null);
+    } finally {
+      setLoadingItemVersions(false);
+    }
+  };
+
+  const switchItemToVersion = async (targetVer: ModVersion) => {
+    if (!activeInstance || !versionModalItem || switchingVersionId) return;
+    const targetSrc = targetVer.source || (versionModalItem.source === "curseforge" || (versionModalItem.projectId && /^\d+$/.test(versionModalItem.projectId)) ? "curseforge" : "modrinth");
+    const pid = targetSrc === "curseforge" ? (versionModalItem.curseforgeId || versionModalItem.projectId) : versionModalItem.projectId;
+    if (!pid) return;
+    setSwitchingVersionId(targetVer.id);
+    try {
+      if (targetSrc === "curseforge") {
+        await invoke<string>("install_curseforge_file", {
+          projectId: pid, fileId: targetVer.id, instanceId: activeInstance.id,
+          contentType: versionModalItem.type, apiKey: loadUiSettings().curseforgeApiKey || null
+        });
+      } else {
+        await invoke<string>("install_modrinth_mod", {
+          projectId: pid, versionId: targetVer.id, instanceId: activeInstance.id, contentType: versionModalItem.type
+        });
+      }
+      const newFname = targetVer.primary_filename || `${versionModalItem.slug || versionModalItem.name}-${targetVer.version_number}.jar`;
+      if (versionModalItem.fileName && versionModalItem.fileName.toLowerCase() !== newFname.toLowerCase()) {
+        await invoke("delete_instance_entry", {
+          instanceId: activeInstance.id,
+          relativePath: `${getContentSubdir(versionModalItem.type)}/${versionModalItem.fileName}`
+        }).catch(() => {});
+      }
+      setInstalledByInstance(prev => ({
+        ...prev,
+        [activeInstance.id]: (prev[activeInstance.id] ?? []).map(it =>
+          it.id === versionModalItem.id
+            ? {
+                ...it,
+                projectId: targetSrc === "modrinth" ? pid : it.projectId,
+                curseforgeId: targetSrc === "curseforge" ? pid : it.curseforgeId,
+                source: targetSrc,
+                datePublished: targetVer.date_published,
+                versionId: targetVer.id,
+                versionLabel: targetVer.version_number,
+                fileName: newFname,
+                enabled: true,
+                gameVersions: targetVer.game_versions,
+                loaders: targetVer.loaders
+              }
+            : it
+        )
+      }));
+      setUpdatesMap(prev => { const n = { ...prev }; delete n[versionModalItem.id]; return n; });
+      void syncAndEnrichMods(activeInstance.id, false);
+      onToast?.(`${versionModalItem.name} cambiado a ${targetVer.version_number} (archivo anterior eliminado)`);
+      setVersionModalItem(null);
+    } catch (err) {
+      onToast?.(String(err));
+    } finally {
+      setSwitchingVersionId(null);
+    }
+  };
+
+  const toggleInstalledItem = async (item: InstalledContentItem) => {
+    if (!activeInstance) return;
+    const nextEnabled = !item.enabled;
+    let updatedFile = item.fileName;
+    try {
+      updatedFile = await invoke<string>("toggle_instance_mod_file", {
+        instanceId: activeInstance.id,
+        contentType: item.type,
+        fileName: item.fileName,
+        enable: nextEnabled
+      });
+    } catch {
+      // Mantiene toggle en estado si el archivo aún no existe
+    }
+
+    setInstalledByInstance(prev => ({
+      ...prev,
+      [activeInstance.id]: (prev[activeInstance.id] ?? []).map(it =>
+        it.id === item.id ? { ...it, enabled: nextEnabled, fileName: updatedFile } : it
+      )
+    }));
+  };
+
+  const removeInstalledItem = async (item: InstalledContentItem) => {
+    if (!activeInstance) return;
+    const subdir = getContentSubdir(item.type);
+    try {
+      await invoke("delete_instance_entry", {
+        instanceId: activeInstance.id,
+        relativePath: `${subdir}/${item.fileName}`
+      });
+    } catch {
+      // Continúa limpiando lista
+    }
+
+    setInstalledByInstance(prev => ({
+      ...prev,
+      [activeInstance.id]: (prev[activeInstance.id] ?? []).filter(it => it.id !== item.id)
+    }));
+  };
+
+  const reorderTab = (fromTab: InstanceTabId, toTab: InstanceTabId) => {
+    if (fromTab === toTab) return;
+    setTabPrefs(prev => {
+      const next = [...prev.order];
+      const fromIdx = next.indexOf(fromTab);
+      const toIdx = next.indexOf(toTab);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, fromTab);
+      return { ...prev, order: next };
+    });
+  };
+
+  const renderInstanceAvatar = (inst: InstanceItem, className: string) => {
+    const customImg = customIcons[inst.id];
+    const preset = getPresetMeta(inst.icon_preset);
+    return (
+      <div className={className} style={{ background: preset.bg, color: preset.fg }}>
+        {customImg ? <img src={customImg} alt={inst.name} /> : <span>{preset.short}</span>}
+      </div>
+    );
+  };
+
+  if (!loaded && !error) {
+    return (
+      <div className="subpage nx-instances-loading">
+        <div className="nx-loading-mark">
+          <Gamepad2 size={24} />
+        </div>
+        <p>Cargando tu biblioteca...</p>
+      </div>
+    );
+  }
+
+  if (activeInstance && browsingStore) {
+    return (
+      <InstanceContentBrowser
+        instance={activeInstance}
+        customIcon={customIcons[activeInstance.id] ?? null}
+        initialKind={contentTypeFilter}
+        installedItems={installedByInstance[activeInstance.id] ?? []}
+        onInstalled={newItem => {
+          setInstalledByInstance(prev => ({
+            ...prev,
+            [activeInstance.id]: [newItem, ...(prev[activeInstance.id] ?? [])]
+          }));
+        }}
+        onBack={() => setBrowsingStore(false)}
+        onToast={onToast}
+      />
+    );
+  }
+
+  if (activeInstance) {
+    const items = installedByInstance[activeInstance.id] ?? [];
+    const counts = {
+      mod: items.filter(i => i.type === "mod").length,
+      resourcepack: items.filter(i => i.type === "resourcepack").length,
+      shader: items.filter(i => i.type === "shader").length,
+      datapack: items.filter(i => i.type === "datapack").length
+    };
+    const itemsInCategory = items.filter(it => it.type === contentTypeFilter);
+    const filteredItems = itemsInCategory.filter(it => {
+      const matchesQuery =
+        !contentSearch.trim() ||
+        `${it.name} ${it.author} ${it.fileName}`.toLowerCase().includes(contentSearch.trim().toLowerCase());
+      return matchesQuery;
+    });
+
+    const incompatibleItems = itemsInCategory.filter(
+      it => getItemCompatibility(it, activeInstance).incompatible
+    );
+    const outdatedItems = itemsInCategory.filter(
+      it => !getItemCompatibility(it, activeInstance).incompatible && !!updatesMap[it.id]
+    );
+    const fixableItems = itemsInCategory.filter(
+      it => !!updatesMap[it.id] && !!(updatesMap[it.id]?.projectId || it.projectId || it.curseforgeId)
+    );
+    const affectedBannerItems = [...incompatibleItems, ...outdatedItems];
+    const stackedBannerItems = affectedBannerItems.slice(0, 5);
+    const extraBannerCount = Math.max(0, affectedBannerItems.length - stackedBannerItems.length);
+    const showCompatBanner = affectedBannerItems.length > 0;
+    const isWarningBanner = incompatibleItems.length > 0;
+    const updateSources = Array.from(new Set(fixableItems.map(it => updatesMap[it.id]?.source).filter((s): s is "modrinth" | "curseforge" => !!s)));
+    const sourcesSummary = updateSources.length === 2 ? "Modrinth y CurseForge" : updateSources[0] ? formatSourceLabel(updateSources[0]) : "";
+
+    const activeModpackMeta = modpackMetaMap[activeInstance.id];
+    const isModpackInst = isManagedModpackInstance(activeInstance, modpackMetaMap);
+    const isBusy = launchingId === activeInstance.id;
+    const presetMeta = getPresetMeta(activeInstance.icon_preset);
+    const customImg = customIcons[activeInstance.id];
+
+    return (
+      <div className="sk-inst-page">
+        <button type="button" className="sk-back-link" onClick={() => setActiveInstanceId(null)}>
+          <ArrowLeft size={15} /> Volver
+        </button>
+
+        <section className="sk-inst-hero">
+          <div className="sk-inst-hero-top">
+            <div className="sk-inst-hero-left">
+              <button
+                type="button"
+                className="sk-inst-avatar sk-inst-avatar-btn"
+                style={{ background: presetMeta.bg, color: presetMeta.fg }}
+                onClick={() => setIconPickerForInstance(activeInstance)}
+                title="Clic para cambiar icono o subir imagen"
+              >
+                {customImg ? (
+                  <img src={customImg} alt={activeInstance.name} />
+                ) : (
+                  <span>{presetMeta.short}</span>
+                )}
+              </button>
+              <div>
+                <div className="sk-inst-badges">
+                  {isModpackInst && (
+                    <span className="sk-modpack-tag" title="Instancia gestionada como Modpack">
+                      <Boxes size={12} />
+                      <span>
+                        Modpack · {formatSourceLabel(activeModpackMeta?.source || (activeInstance.id.startsWith("cf-") ? "curseforge" : "modrinth"))}
+                      </span>
+                    </span>
+                  )}
+                  <span className="sk-inst-loader-pill">
+                    <strong>{activeInstance.loader}</strong>
+                    <span>|</span>
+                    <span>MC {activeInstance.version}</span>
+                  </span>
+                </div>
+                <h1 className="sk-inst-hero-title">{activeInstance.name}</h1>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="sk-play-cta"
+              disabled={isBusy}
+              onClick={() => {
+                onSelect(activeInstance.name, activeInstance.version, activeInstance.loader);
+                onPlayInstance?.(activeInstance);
+              }}
+            >
+              <Play size={16} fill="currentColor" />
+              <span>{isBusy ? "Iniciando..." : "Jugar"}</span>
+            </button>
+          </div>
+
+          <div className="sk-inst-stats-bar">
+            <div className="sk-inst-stat-cell">
+              <span>Status</span>
+              {(() => {
+                const st = launchStatus?.instanceId === activeInstance.id ? launchStatus : null;
+                if (st) {
+                  return (
+                    <strong className={`sk-status-val ${st.phase}`}>
+                      <i className="sk-status-dot" aria-hidden="true" />
+                      {st.label}
+                    </strong>
+                  );
+                }
+                if (isBusy) {
+                  return (
+                    <strong className="sk-status-val launching">
+                      <i className="sk-status-dot" aria-hidden="true" />
+                      Procesando...
+                    </strong>
+                  );
+                }
+                return <strong>Listo para jugar</strong>;
+              })()}
+            </div>
+            <div className="sk-inst-stat-cell">
+              <span>Última vez jugado</span>
+              <strong>Hoy</strong>
+            </div>
+            <div className="sk-inst-stat-cell">
+              <span>Tiempo de juego</span>
+              <strong>0m</strong>
+            </div>
+            <button
+              type="button"
+              className="sk-inst-action-cell"
+              onClick={() => setSettingsModalInstance(activeInstance)}
+            >
+              <Settings size={15} />
+              <span>Ajustes de la instancia</span>
+            </button>
+
+            <div className="sk-popover-anchor" style={{ display: "flex" }}>
+              <button
+                type="button"
+                className="sk-inst-action-cell"
+                style={{ width: "100%", color: moreMenuOpen ? "var(--nx-accent)" : undefined }}
+                onClick={() => {
+                  setMoreMenuOpen(v => !v);
+                  setTabsPopoverOpen(false);
+                }}
+              >
+                <MoreVertical size={15} />
+                <span>Más</span>
+              </button>
+
+              {moreMenuOpen && (
+                <div className="sk-popover-menu">
+                  <button
+                    type="button"
+                    className="sk-popover-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void openInstanceFolder(activeInstance);
+                    }}
+                  >
+                    <FolderOpen size={15} /> Abrir carpeta
+                  </button>
+                  <button
+                    type="button"
+                    className="sk-popover-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      duplicateInstance(activeInstance);
+                    }}
+                  >
+                    <Copy size={15} /> Duplicar
+                  </button>
+                  <button
+                    type="button"
+                    className="sk-popover-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onToast?.(`Perfil "${activeInstance.name}" listo para exportar`);
+                    }}
+                  >
+                    <Upload size={15} /> Exportar
+                  </button>
+                  <button
+                    type="button"
+                    className="sk-popover-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onToast?.(`Acceso directo de "${activeInstance.name}" creado`);
+                    }}
+                  >
+                    <ExternalLink size={15} /> Crear acceso directo
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <div className="sk-inst-tabs-row sk-popover-anchor">
+          <nav className="sk-inst-tabs">
+            {tabPrefs.order
+              .filter(id => tabPrefs.visible[id])
+              .map(id => {
+                const Icon = TAB_ICONS[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`sk-inst-tab ${instanceTab === id ? "active" : ""}`}
+                    onClick={() => setInstanceTab(id)}
+                  >
+                    <Icon size={15} />
+                    <span>{id}</span>
+                  </button>
+                );
+              })}
+          </nav>
+
+          <button
+            type="button"
+            className="sk-icon-square"
+            style={{
+              width: 30,
+              height: 30,
+              color: tabsPopoverOpen ? "var(--nx-accent)" : undefined
+            }}
+            onClick={() => {
+              setTabsPopoverOpen(v => !v);
+              setMoreMenuOpen(false);
+            }}
+            title="Personalizar pestañas"
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+
+          {tabsPopoverOpen && (
+            <div className="sk-tabs-popover">
+              <h4>Personalizar pestañas</h4>
+              {tabPrefs.order.map(id => {
+                const Icon = TAB_ICONS[id];
+                const isVis = tabPrefs.visible[id];
+                const isFav = tabPrefs.favorite === id;
+                return (
+                  <div
+                    key={id}
+                    draggable
+                    onDragStart={() => setDraggedTab(id)}
+                    onDragOver={e => {
+                      e.preventDefault();
+                      if (dragOverTab !== id) setDragOverTab(id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverTab === id) setDragOverTab(null);
+                    }}
+                    onDrop={e => {
+                      e.preventDefault();
+                      if (draggedTab) reorderTab(draggedTab, id);
+                      setDraggedTab(null);
+                      setDragOverTab(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedTab(null);
+                      setDragOverTab(null);
+                    }}
+                    className={`sk-tabs-pop-row ${!isVis ? "dim" : ""} ${
+                      dragOverTab === id && draggedTab !== id ? "drag-over" : ""
+                    }`}
+                  >
+                    <div className="sk-tabs-pop-left">
+                      <GripVertical size={13} style={{ color: "var(--nx-text-dim)" }} />
+                      <Icon size={14} />
+                      <span>{id}</span>
+                    </div>
+                    <div className="sk-tabs-pop-right">
+                      <button
+                        type="button"
+                        className="sk-action-icon"
+                        onClick={() => setTabPrefs(p => ({ ...p, favorite: id }))}
+                        title="Pestaña predeterminada"
+                      >
+                        <Star
+                          size={14}
+                          color={isFav ? "var(--nx-accent)" : "currentColor"}
+                          fill={isFav ? "var(--nx-accent)" : "none"}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        className="sk-action-icon"
+                        disabled={id === "Contenido"}
+                        onClick={() =>
+                          setTabPrefs(p => ({
+                            ...p,
+                            visible: { ...p.visible, [id]: !p.visible[id] }
+                          }))
+                        }
+                        title={isVis ? "Ocultar pestaña" : "Mostrar pestaña"}
+                      >
+                        {isVis ? <Eye size={14} /> : <EyeOff size={14} />}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="sk-tabs-pop-foot">
+                <button
+                  type="button"
+                  className="sk-tabs-reset-btn"
+                  onClick={() => setTabPrefs(DEFAULT_TAB_PREFS)}
+                >
+                  <RotateCcw size={12} /> Restaurar predeterminados
+                </button>
+                <button
+                  type="button"
+                  className="sk-add-btn"
+                  style={{ height: 28, fontSize: 12 }}
+                  onClick={() => setTabsPopoverOpen(false)}
+                >
+                  Hecho
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {instanceTab === "Contenido" && (
+          <>
+            <div className="sk-content-bar">
+              <div className="sk-subpills">
+                <button
+                  type="button"
+                  className={`sk-icon-square ${selectMode ? "active" : ""}`}
+                  style={
+                    selectMode
+                      ? { borderColor: "var(--nx-accent)", color: "var(--nx-accent)" }
+                      : undefined
+                  }
+                  onClick={() => {
+                    setSelectMode(v => !v);
+                    setSelectedItemIds([]);
+                  }}
+                  title="Selección múltiple"
+                >
+                  <CheckSquare size={14} />
+                </button>
+
+                <div className="sk-subpills-group">
+                  {(
+                    [
+                      ["mod", "Mods", Box, counts.mod],
+                      ["resourcepack", "Paquetes de recursos", Palette, counts.resourcepack],
+                      ["shader", "Shaders", Sparkles, counts.shader],
+                      ["datapack", "Paquetes de datos", Package, counts.datapack]
+                    ] as const
+                  ).map(([typeKey, label, Icon, badge]) => (
+                    <button
+                      key={typeKey}
+                      type="button"
+                      className={`sk-subpill ${contentTypeFilter === typeKey ? "active" : ""}`}
+                      onClick={() => setContentTypeFilter(typeKey)}
+                    >
+                      <Icon size={13} />
+                      <span>{label}</span>
+                      {badge > 0 && <small>{badge}</small>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sk-content-controls">
+                {selectMode && selectedItemIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="sk-lib-import-btn"
+                    style={{ height: 34, color: "#f87171" }}
+                    onClick={() => {
+                      const targets = items.filter(it => selectedItemIds.includes(it.id));
+                      targets.forEach(t => void removeInstalledItem(t));
+                      setSelectedItemIds([]);
+                      setSelectMode(false);
+                    }}
+                  >
+                    <Trash2 size={13} /> Eliminar ({selectedItemIds.length})
+                  </button>
+                )}
+
+                <label className="sk-inline-search">
+                  <Search size={14} />
+                  <input
+                    value={contentSearch}
+                    onChange={e => setContentSearch(e.target.value)}
+                    placeholder="Buscar mods instalados..."
+                  />
+                </label>
+
+                {!isModpackInst && Object.keys(updatesMap).length > 0 && (
+                  <button
+                    type="button"
+                    className="sk-update-all-btn"
+                    disabled={updatingAll}
+                    onClick={() => void applyAllUpdates()}
+                  >
+                    <ArrowUpCircle size={15} className={updatingAll ? "mods-spinner" : ""} />
+                    <span>
+                      {updatingAll
+                        ? "Actualizando..."
+                        : `Actualizar todo (${Object.keys(updatesMap).length})`}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="sk-icon-square"
+                  disabled={refreshingMods}
+                  onClick={() => {
+                    setContentSearch("");
+                    void syncAndEnrichMods(activeInstance.id, true);
+                  }}
+                  title="Refrescar mods, iconos y buscar actualizaciones"
+                >
+                  <RefreshCw size={14} className={refreshingMods ? "mods-spinner" : ""} />
+                </button>
+
+                <button
+                  type="button"
+                  className="sk-add-btn"
+                  onClick={() => {
+                    if (onOpenContentBrowser) {
+                      onOpenContentBrowser(activeInstance, contentTypeFilter, items);
+                    } else {
+                      setBrowsingStore(true);
+                    }
+                  }}
+                >
+                  <Plus size={14} /> Añadir
+                </button>
+              </div>
+            </div>
+
+            {isModpackInst && modpackUpdate && (
+              <div className="sk-compat-banner modpack">
+                <div className="sk-compat-banner-left">
+                  <div className="sk-compat-stack-wrap">
+                    <div className="sk-compat-icon-stack">
+                      <div className="sk-compat-stack-item" style={{ zIndex: 1 }}>
+                        {customImg ? (
+                          <img src={customImg} alt={activeInstance.name} />
+                        ) : (
+                          <Boxes size={16} />
+                        )}
+                      </div>
+                    </div>
+                    <span className="sk-compat-stack-badge" style={{ background: "var(--nx-accent)", color: "#fff" }}>
+                      <ArrowUpCircle size={10} />
+                    </span>
+                  </div>
+
+                  <div className="sk-compat-banner-copy">
+                    <strong>
+                      Actualización completa del modpack disponible ({formatSourceLabel(modpackUpdate.source)})
+                    </strong>
+                    <span>
+                      Nueva versión: {modpackUpdate.versionNumber} · MC {modpackUpdate.mcVersion} (actual: {activeInstance.version}). Se actualizará todo el paquete completo sin perder tus mundos.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="sk-compat-banner-actions">
+                  <button
+                    type="button"
+                    className="sk-compat-fix-btn"
+                    disabled={updatingModpack}
+                    onClick={() => void applyModpackUpdate()}
+                  >
+                    {updatingModpack ? (
+                      <LoaderCircle size={14} className="mods-spinner" />
+                    ) : (
+                      <ArrowUpCircle size={15} />
+                    )}
+                    <span>
+                      {updatingModpack ? "Actualizando modpack..." : "Actualizar modpack completo"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isModpackInst && !modpackUpdate && contentTypeFilter === "mod" && (
+              <div className="sk-modpack-lock-note">
+                <span>
+                  Modpack protegido: las actualizaciones individuales están desactivadas para evitar dañar compatibilidades.
+                </span>
+              </div>
+            )}
+
+            {!isModpackInst && showCompatBanner && (
+              <div className={`sk-compat-banner ${isWarningBanner ? "warning" : "outdated"}`}>
+                <div className="sk-compat-banner-left">
+                  <div className="sk-compat-stack-wrap">
+                    <div className="sk-compat-icon-stack" aria-label="Mods afectados">
+                      {stackedBannerItems.map((it, idx) => (
+                        <div
+                          key={it.id}
+                          className={`sk-compat-stack-item ${getItemCompatibility(it, activeInstance).incompatible ? "incompat" : ""}`}
+                          style={{ zIndex: idx + 1 }}
+                          title={it.name}
+                        >
+                          {it.iconUrl ? <img src={it.iconUrl} alt={it.name} /> : <Package size={16} />}
+                        </div>
+                      ))}
+                      {extraBannerCount > 0 && (
+                        <div className="sk-compat-stack-more" style={{ zIndex: stackedBannerItems.length + 1 }}>
+                          +{extraBannerCount}
+                        </div>
+                      )}
+                    </div>
+                    <span className="sk-compat-stack-badge" aria-hidden="true">
+                      {isWarningBanner ? <TriangleAlert size={10} /> : <ArrowUpCircle size={10} />}
+                    </span>
+                  </div>
+
+                  <div className="sk-compat-banner-copy">
+                    <strong>
+                      {isWarningBanner
+                        ? incompatibleItems.length === 1
+                          ? `Mod incompatible o en versión incorrecta: ${incompatibleItems[0].name}`
+                          : `${incompatibleItems.length} mods incompatibles con ${activeInstance.loader} ${activeInstance.version}`
+                        : outdatedItems.length === 1
+                        ? `Hay una versión más reciente de ${formatSourceLabel(updatesMap[outdatedItems[0].id]?.source || "modrinth")} para ${outdatedItems[0].name}`
+                        : `${outdatedItems.length} mods tienen una versión más reciente (${sourcesSummary})`}
+                    </strong>
+                    <span>
+                      {isWarningBanner
+                        ? incompatibleItems.length === 1
+                          ? `${getItemCompatibility(incompatibleItems[0], activeInstance).reason}.${updatesMap[incompatibleItems[0].id] ? ` Versión compatible en ${formatSourceLabel(updatesMap[incompatibleItems[0].id].source)} (${updatesMap[incompatibleItems[0].id].versionNumber}).` : ""}${outdatedItems.length > 0 ? ` Además hay ${outdatedItems.length} con versión más reciente (${sourcesSummary}).` : ""}`
+                          : `${incompatibleItems.slice(0, 3).map(i => i.name).join(", ")}${incompatibleItems.length > 3 ? ` y ${incompatibleItems.length - 3} más` : ""} no coinciden con ${activeInstance.loader} ${activeInstance.version}.${outdatedItems.length > 0 ? ` También hay ${outdatedItems.length} por actualizar (${sourcesSummary}).` : ""}`
+                        : outdatedItems.length === 1
+                        ? `${outdatedItems[0].versionLabel} → ${updatesMap[outdatedItems[0].id]?.versionNumber} desde ${formatSourceLabel(updatesMap[outdatedItems[0].id]?.source || "modrinth")}.`
+                        : outdatedItems.slice(0, 3).map(i => `${i.name} (${formatSourceLabel(updatesMap[i.id]?.source || "modrinth")})`).join(", ")}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="sk-compat-banner-actions">
+                  {fixableItems.length > 0 ? (
+                    <button
+                      type="button"
+                      className="sk-compat-fix-btn"
+                      disabled={updatingAll}
+                      onClick={() => void applyAllUpdates()}
+                    >
+                      {updatingAll ? <LoaderCircle size={14} className="mods-spinner" /> : <ArrowUpCircle size={15} />}
+                      <span>{updatingAll ? "Instalando y limpiando..." : "Instalar versión correcta y borrar la anterior"}</span>
+                      {fixableItems.length > 1 && !updatingAll && <span className="sk-compat-fix-badge">{fixableItems.length}</span>}
+                    </button>
+                  ) : incompatibleItems.length === 1 ? (
+                    <button
+                      type="button"
+                      className="sk-compat-fix-btn"
+                      onClick={() => void openChangeModVersion(incompatibleItems[0])}
+                    >
+                      <ArrowLeftRight size={14} /><span>Elegir versión manualmente</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )}
+
+            <div className="sk-mod-list">
+              {filteredItems.length > 0 ? (
+                filteredItems.map(item => {
+                  const checked = selectedItemIds.includes(item.id);
+                  const compat = isModpackInst ? { incompatible: false, reason: "" } : getItemCompatibility(item, activeInstance);
+                  const pendingUpdate = isModpackInst ? undefined : updatesMap[item.id];
+                  const isUpdatingThis = !!updatingItemIds[item.id];
+                  const itemSource = getItemSource(item);
+
+                  return (
+                    <div
+                      className={`sk-mod-item ${!item.enabled ? "disabled" : ""} ${compat.incompatible ? "incompatible" : ""}`}
+                      key={item.id}
+                    >
+                      <div className="sk-mod-left">
+                        {selectMode && (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedItemIds(old =>
+                                old.includes(item.id) ? old.filter(x => x !== item.id) : [...old, item.id]
+                              )
+                            }
+                          />
+                        )}
+                        <div className="sk-mod-thumb-wrap">
+                          <div
+                            className={`sk-mod-thumb ${
+                              refreshingMods || isUpdatingThis || (enrichingIcons && !item.iconUrl)
+                                ? "reloading"
+                                : ""
+                            }`}
+                          >
+                            {item.iconUrl ? <img src={item.iconUrl} alt={item.name} /> : <Package size={18} />}
+                            {(refreshingMods || isUpdatingThis || (enrichingIcons && !item.iconUrl)) && (
+                              <div className="sk-thumb-reload-overlay">
+                                <LoaderCircle size={14} className="mods-spinner" />
+                              </div>
+                            )}
+                          </div>
+                          {itemSource && <SourceCornerBadge source={itemSource} />}
+                        </div>
+
+                        <div className="sk-mod-copy">
+                          <div className="sk-mod-title-line">
+                            <strong>{item.name}</strong>
+                            <span className="sk-mod-ver-pill">{item.versionLabel}</span>
+                            {compat.incompatible && (
+                              <span className="sk-mod-incompat-pill">
+                                <TriangleAlert size={11} /> Incompatible
+                              </span>
+                            )}
+                            {!compat.incompatible && pendingUpdate && (
+                              <span className="sk-mod-outdated-pill">
+                                Más reciente en {formatSourceLabel(pendingUpdate.source)} → {pendingUpdate.versionNumber}
+                              </span>
+                            )}
+                          </div>
+                          <small>
+                            {compat.incompatible
+                              ? `${compat.reason} · ${item.fileName}`
+                              : item.description || `${item.fileName} · por ${item.author}`}
+                          </small>
+                        </div>
+                      </div>
+
+                      <div className="sk-mod-actions">
+                        {pendingUpdate && compat.incompatible ? (
+                          <button
+                            type="button"
+                            className="sk-mod-fix-btn"
+                            disabled={isUpdatingThis || updatingAll}
+                            onClick={() => void applySingleUpdate(item, pendingUpdate)}
+                            title={`Instalar ${pendingUpdate.versionNumber} (${formatSourceLabel(pendingUpdate.source)}) y borrar ${item.fileName}`}
+                          >
+                            {isUpdatingThis ? <LoaderCircle size={13} className="mods-spinner" /> : <ArrowUpCircle size={14} />}
+                            <span>Instalar {pendingUpdate.versionNumber} ({pendingUpdate.source === "curseforge" ? "CF" : "MR"})</span>
+                          </button>
+                        ) : pendingUpdate ? (
+                          <button
+                            type="button"
+                            className="sk-mod-update-btn"
+                            disabled={isUpdatingThis || updatingAll}
+                            onClick={() => void applySingleUpdate(item, pendingUpdate)}
+                            title={`Instalar ${pendingUpdate.versionNumber} desde ${formatSourceLabel(pendingUpdate.source)} y borrar la anterior`}
+                          >
+                            {isUpdatingThis ? <LoaderCircle size={14} className="mods-spinner" /> : <ArrowUpCircle size={15} />}
+                          </button>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          className="sk-action-icon"
+                          onClick={() => void openChangeModVersion(item)}
+                          title="Cambiar versión"
+                        >
+                          <ArrowLeftRight size={14} />
+                        </button>
+
+                        <button
+                          type="button"
+                          className="sk-action-icon"
+                          onClick={() => {
+                            const url =
+                              itemSource === "curseforge" && (!item.projectId || /^\d+$/.test(item.projectId))
+                                ? `https://www.curseforge.com/minecraft/mc-mods/${encodeURIComponent(item.slug || item.name)}`
+                                : `https://modrinth.com/mod/${encodeURIComponent(item.slug || item.name)}`;
+                            window.open(url, "_blank");
+                          }}
+                          title={itemSource === "curseforge" ? "Ver en CurseForge" : "Ver en Modrinth"}
+                        >
+                          <ExternalLink size={14} />
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`sk-switch ${item.enabled ? "on" : ""}`}
+                          onClick={() => void toggleInstalledItem(item)}
+                          title={item.enabled ? "Desactivar" : "Activar"}
+                        >
+                          <span className="sk-switch-thumb" />
+                        </button>
+
+                        <button
+                          type="button"
+                          className="sk-action-icon danger"
+                          onClick={() => void removeInstalledItem(item)}
+                          title="Eliminar"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="nx-empty-library">
+                  <p>No hay elementos instalados en esta categoría todavía.</p>
+                  <button
+                    type="button"
+                    className="sk-add-btn"
+                    onClick={() => {
+                      if (onOpenContentBrowser) {
+                        onOpenContentBrowser(activeInstance, contentTypeFilter, items);
+                      } else {
+                        setBrowsingStore(true);
+                      }
+                    }}
+                  >
+                    <Download size={14} /> Añadir contenido
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {instanceTab !== "Contenido" && (
+          <InstanceTabsContent
+            instanceId={activeInstance.id}
+            tab={instanceTab}
+            onToast={onToast}
+          />
+        )}
+
+        {versionModalItem && (
+          <div
+            className="sk-modal-backdrop"
+            onClick={() => !switchingVersionId && setVersionModalItem(null)}
+          >
+            <div className="sk-pick-modal" onClick={e => e.stopPropagation()}>
+              <div className="sk-pick-head">
+                <div className="sk-pick-title-wrap">
+                  <div className="sk-pick-mod-icon-wrap">
+                    <div className="sk-pick-mod-icon">
+                      {versionModalItem.iconUrl ? (
+                        <img src={versionModalItem.iconUrl} alt={versionModalItem.name} />
+                      ) : (
+                        <Package size={20} />
+                      )}
+                    </div>
+                    {(() => {
+                      const modalSrc = getItemSource(versionModalItem);
+                      return modalSrc ? <SourceCornerBadge source={modalSrc} /> : null;
+                    })()}
+                  </div>
+                  <div>
+                    <h2>Cambiar versión de {versionModalItem.name}</h2>
+                    <p>
+                      Archivo instalado: {versionModalItem.fileName} · {activeInstance.loader}{" "}
+                      {activeInstance.version}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="sk-modal-close"
+                  disabled={!!switchingVersionId}
+                  onClick={() => setVersionModalItem(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {(() => {
+                const modalCompat = getItemCompatibility(versionModalItem, activeInstance);
+                if (!modalCompat.incompatible) return null;
+                return (
+                  <div className="sk-modal-incompat-alert">
+                    <TriangleAlert size={15} />
+                    <span>
+                      El archivo instalado (<strong>{versionModalItem.fileName}</strong>) es
+                      incompatible con {activeInstance.loader} {activeInstance.version}:{" "}
+                      {modalCompat.reason}. Selecciona una versión compatible para reemplazarlo y
+                      borrar el anterior.
+                    </span>
+                  </div>
+                );
+              })()}
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  fontSize: 12,
+                  color: "var(--nx-text-muted)"
+                }}
+              >
+                <span>
+                  {showAllVersionsInModal
+                    ? `Mostrando todas (${itemVersions.length})`
+                    : `Compatibles con ${activeInstance.loader} ${activeInstance.version}`}
+                </span>
+                <label className="sk-field-subtoggle" style={{ cursor: "pointer" }}>
+                  <span>Mostrar todas las versiones</span>
+                  <button
+                    type="button"
+                    className={`sk-switch ${showAllVersionsInModal ? "on" : ""}`}
+                    style={{ transform: "scale(0.84)" }}
+                    onClick={() => setShowAllVersionsInModal(v => !v)}
+                  >
+                    <span className="sk-switch-thumb" />
+                  </button>
+                </label>
+              </div>
+
+              <div className="sk-pick-list">
+                {loadingItemVersions ? (
+                  <div className="mods-loading" style={{ minHeight: 140 }}>
+                    <LoaderCircle className="mods-spinner" size={22} />
+                    <span>Cargando versiones de Modrinth...</span>
+                  </div>
+                ) : (() => {
+                  const baseInstalledFile = versionModalItem.fileName
+                    .replace(/\.disabled$/i, "")
+                    .toLowerCase();
+                  const hasKnownVersionIdInList =
+                    !!versionModalItem.versionId &&
+                    itemVersions.some(iv => iv.id === versionModalItem.versionId);
+
+                  const isCurrentVersionFn = (v: ModVersion) =>
+                    hasKnownVersionIdInList
+                      ? v.id === versionModalItem.versionId
+                      : !!v.primary_filename &&
+                        v.primary_filename.toLowerCase() === baseInstalledFile;
+
+                  const filteredList = showAllVersionsInModal
+                    ? itemVersions
+                    : itemVersions.filter(v =>
+                        isModVersionCompatible(v, activeInstance, versionModalItem.type)
+                      );
+
+                  const sliced = filteredList.slice(0, 60);
+                  const currentOutsideSlice = showAllVersionsInModal
+                    ? itemVersions.find(
+                        v => isCurrentVersionFn(v) && !sliced.some(s => s.id === v.id)
+                      )
+                    : undefined;
+                  const displayList = currentOutsideSlice ? [currentOutsideSlice, ...sliced] : sliced;
+
+                  if (displayList.length === 0) {
+                    return (
+                      <div className="sk-code-box">
+                        No hay versiones exactas para {activeInstance.loader}{" "}
+                        {activeInstance.version}. Activa &ldquo;Mostrar todas las versiones&rdquo;
+                        arriba para ver las demás.
+                      </div>
+                    );
+                  }
+
+                  return displayList.map(v => {
+                    const isCompat = isModVersionCompatible(
+                      v,
+                      activeInstance,
+                      versionModalItem.type
+                    );
+                    const isCurrent = isCurrentVersionFn(v);
+                    const busy = switchingVersionId === v.id;
+
+                    const loaderMismatch =
+                      versionModalItem.type === "mod" &&
+                      !v.loaders.map(l => l.toLowerCase()).includes(activeInstance.loader.toLowerCase()) &&
+                      !(
+                        activeInstance.loader.toLowerCase() === "quilt" &&
+                        v.loaders.map(l => l.toLowerCase()).includes("fabric")
+                      );
+                    const mcMismatch = !v.game_versions.includes(activeInstance.version);
+                    const incompatReasons: string[] = [];
+                    if (mcMismatch) incompatReasons.push(`sin MC ${activeInstance.version}`);
+                    if (loaderMismatch) incompatReasons.push(`sin ${activeInstance.loader}`);
+
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className={`sk-pick-row ${!isCompat ? "incompatible" : ""}`}
+                        disabled={isCurrent || !!switchingVersionId}
+                        onClick={() => void switchItemToVersion(v)}
+                      >
+                        <div className="sk-pick-inst-info">
+                          <strong>
+                            {v.version_number}{" "}
+                            <span className="sk-mod-ver-pill">{v.version_type}</span>
+                          </strong>
+                          <span>
+                            {v.primary_filename ? `${v.primary_filename} · ` : ""}
+                            MC: {v.game_versions.slice(0, 3).join(", ")} · {v.loaders.join(", ")}
+                          </span>
+                          {!isCompat && (
+                            <span className="sk-pick-warn">
+                              <TriangleAlert size={12} /> Incompatible ({incompatReasons.join(" · ")})
+                            </span>
+                          )}
+                        </div>
+                        {busy ? (
+                          <LoaderCircle className="mods-spinner" size={16} />
+                        ) : isCurrent ? (
+                          <span className="sk-pick-installed">Actual</span>
+                        ) : (
+                          <span
+                            className={`sk-pick-action-hint ${!isCompat ? "warn" : ""}`}
+                          >
+                            {isCompat ? "Instalar" : "Forzar"}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {iconPickerForInstance && (
+          <IconPickerModal
+            initialPreset={iconPickerForInstance.icon_preset}
+            initialCustomIcon={customIcons[iconPickerForInstance.id] ?? null}
+            onSave={(newPreset, newCustom) => {
+              saveInstanceCustomIcon(iconPickerForInstance.id, newCustom);
+              setInstances(prev =>
+                prev.map(i =>
+                  i.id === iconPickerForInstance.id ? { ...i, icon_preset: newPreset } : i
+                )
+              );
+              onToast?.("Icono de la instancia actualizado");
+            }}
+            onClose={() => setIconPickerForInstance(null)}
+          />
+        )}
+
+        {settingsModalInstance && (
+          <InstanceSettingsModal
+            instance={settingsModalInstance}
+            versions={versions}
+            onSave={updated => {
+              setInstances(prev => prev.map(i => (i.id === updated.id ? updated : i)));
+              onSelect(updated.name, updated.version, updated.loader);
+            }}
+            onRepair={repairInstance}
+            onDelete={deleteInstance}
+            onClose={() => setSettingsModalInstance(null)}
+            onToast={onToast}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="sk-inst-page">
+      <header className="sk-lib-header">
+        <div>
+          <h1>Biblioteca</h1>
+          <p>Gestiona tus instancias de Minecraft</p>
+        </div>
+
+        <div className="sk-lib-header-actions">
+          <button
+            type="button"
+            className="sk-lib-import-btn"
+            onClick={() => onToast?.("Importación de modpacks (.mrpack / .zip) próximamente")}
+          >
+            <Download size={14} /> Importar
+          </button>
+          <button
+            type="button"
+            className="sk-add-btn"
+            style={{ height: 38, padding: "0 16px" }}
+            onClick={() => setShowForm(true)}
+          >
+            <Plus size={15} /> Nueva instancia
+          </button>
+        </div>
+      </header>
+
+      <label className="sk-lib-searchbar">
+        <Search size={16} />
+        <input
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder="Buscar instancias..."
+        />
+        {query && (
+          <button
+            type="button"
+            className="sk-action-icon"
+            onClick={() => setQuery("")}
+            aria-label="Limpiar búsqueda"
+          >
+            <X size={14} />
+          </button>
+        )}
+      </label>
+
+      <div className="sk-lib-subbar">
+        <div className="sk-lib-count">
+          Instancias <span>({visibleInstances.length} encontradas)</span>
+        </div>
+
+        <div className="sk-lib-controls">
+          <SkSelect
+            size="sm"
+            icon={<ArrowUpDown size={13} />}
+            minWidth={170}
+            value={sort}
+            onChange={val => setSort(val as SortMode)}
+            options={[
+              { value: "lastPlayed", label: "Última vez jugado" },
+              { value: "name", label: "Nombre A-Z" },
+              { value: "version", label: "Versión" }
+            ]}
+          />
+
+          <div className="sk-lib-view-toggle">
+            <button
+              type="button"
+              className={view === "grid" ? "active" : ""}
+              onClick={() => setView("grid")}
+              title="Vista cuadrícula"
+            >
+              <LayoutGrid size={15} />
+            </button>
+            <button
+              type="button"
+              className={view === "list" ? "active" : ""}
+              onClick={() => setView("list")}
+              title="Vista lista"
+            >
+              <List size={15} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {error && <div className="nx-inline-error">{error}</div>}
+
+      <div className={`sk-lib-grid ${view}`}>
+        {visibleInstances.map(inst => {
+          const isSelected = selectedName === inst.name;
+          return (
+            <article
+              key={inst.id}
+              className={`sk-lib-card ${isSelected ? "active" : ""}`}
+              onClick={() => {
+                onSelect(inst.name, inst.version, inst.loader);
+                setActiveInstanceId(inst.id);
+                setInstanceTab(tabPrefs.favorite);
+                setBrowsingStore(false);
+              }}
+            >
+              <div className="sk-lib-card-body">
+                <div className="sk-lib-card-top">
+                  {renderInstanceAvatar(inst, "sk-lib-icon-box")}
+                  <span className="sk-lib-date">
+                    <Calendar size={12} /> {isSelected ? "Hoy" : "Nunca"}
+                  </span>
+                </div>
+
+                <div className="sk-lib-card-mid">
+                  <h3>{inst.name}</h3>
+                  <span className="sk-lib-playtime">
+                    <Clock size={12} /> 0m
+                  </span>
+                </div>
+
+                <div className="sk-lib-card-foot">
+                  <span className={`sk-loader-badge ${inst.loader.toLowerCase()}`}>
+                    {inst.loader}
+                  </span>
+                  <span className="sk-ver-pill">{inst.version}</span>
+                </div>
+              </div>
+
+              <div className="sk-lib-hover-overlay">
+                <button
+                  type="button"
+                  className="sk-hover-play"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onSelect(inst.name, inst.version, inst.loader);
+                    onPlayInstance?.(inst);
+                  }}
+                >
+                  <Play size={14} fill="currentColor" />
+                  <span>{launchingId === inst.id ? "Iniciando..." : "Jugar ahora"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="sk-hover-gear"
+                  onClick={e => {
+                    e.stopPropagation();
+                    setSettingsModalInstance(inst);
+                  }}
+                  title="Ajustes de la instancia"
+                >
+                  <Settings size={16} />
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {showForm && (
+        <CreateInstanceModal
+          versions={versions}
+          versionsLoading={versionsLoading}
+          defaultLoader={loadUiSettings().defaultLoader || "Vanilla"}
+          initialShowSnapshots={loadUiSettings().showSnapshots}
+          onCreate={handleCreateInstance}
+          onClose={() => setShowForm(false)}
+        />
+      )}
+
+      {settingsModalInstance && (
+        <InstanceSettingsModal
+          instance={settingsModalInstance}
+          versions={versions}
+          onSave={updated => {
+            setInstances(prev => prev.map(i => (i.id === updated.id ? updated : i)));
+            onSelect(updated.name, updated.version, updated.loader);
+          }}
+          onRepair={repairInstance}
+          onDelete={deleteInstance}
+          onClose={() => setSettingsModalInstance(null)}
+          onToast={onToast}
+        />
+      )}
+    </div>
+  );
+}

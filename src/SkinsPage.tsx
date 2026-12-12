@@ -1,0 +1,633 @@
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  IdleAnimation,
+  RunningAnimation,
+  SkinViewer,
+  WalkingAnimation
+} from "skinview3d";
+import {
+  Check,
+  Download,
+  Edit3,
+  LoaderCircle,
+  Plus,
+  RotateCw,
+  ShieldCheck,
+  Shirt,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users
+} from "lucide-react";
+import {
+  AccountsState,
+  MinecraftAccount,
+  extractHeadFromSkin,
+  getActiveAccount,
+  loadAccountsState,
+  saveAccountsState,
+  syncAccountToDisk
+} from "./accountsStore";
+import {
+  DEFAULT_CAPES,
+  DEFAULT_SKINS,
+  buildFallbackSteveDataUrl,
+  loadOfficialDefaultTextures,
+  renderOfficial3DThumbnails
+} from "./defaultSkins";
+
+interface InstanceSummary {
+  id: string;
+  name: string;
+  version: string;
+  loader: string;
+}
+
+interface SkinsPageProps {
+  instances: InstanceSummary[];
+  initialTab?: "skins" | "accounts";
+  onToast?: (msg: string) => void;
+}
+
+type AnimType = "idle" | "walk" | "run";
+
+export default function SkinsPage({
+  instances,
+  initialTab = "skins",
+  onToast
+}: SkinsPageProps) {
+  const [subTab, setSubTab] = useState<"skins" | "accounts">(initialTab);
+  const [accountsState, setAccountsState] = useState<AccountsState>(loadAccountsState);
+  const activeAccount = getActiveAccount(accountsState);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const viewerRef = useRef<SkinViewer | null>(null);
+
+  const [anim, setAnim] = useState<AnimType>("idle");
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [backEquip, setBackEquip] = useState<"cape" | "elytra">("cape");
+
+  const [officialSkins, setOfficialSkins] = useState<Record<string, string>>({});
+  const [officialCapes, setOfficialCapes] = useState<Record<string, string>>({});
+  const [thumbs3d, setThumbs3d] = useState<Record<string, string>>({});
+  const [loadingOfficial, setLoadingOfficial] = useState(true);
+
+  const [importNick, setImportNick] = useState("");
+  const [importing, setImporting] = useState(false);
+
+  const [newAccountName, setNewAccountName] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+
+  useEffect(() => {
+    setSubTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingOfficial(true);
+    loadOfficialDefaultTextures()
+      .then(async ({ skins, capes }) => {
+        if (!active) return;
+        setOfficialSkins(skins);
+        setOfficialCapes(capes);
+
+        const fallback = buildFallbackSteveDataUrl();
+        if (skins.steve && activeAccount.skinDataUrl === fallback) {
+          const head = await extractHeadFromSkin(skins.steve);
+          if (active) updateActiveAccount({ skinDataUrl: skins.steve, headDataUrl: head }, true);
+        }
+
+        const rendered = await renderOfficial3DThumbnails(skins);
+        if (active) setThumbs3d(rendered);
+      })
+      .finally(() => {
+        if (active) setLoadingOfficial(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeAccount.skinDataUrl) return;
+    extractHeadFromSkin(activeAccount.skinDataUrl).then(head => {
+      if (head && head !== activeAccount.headDataUrl) {
+        updateActiveAccount({ headDataUrl: head }, false);
+      }
+    });
+  }, [activeAccount.id]);
+
+  useEffect(() => {
+    if (subTab !== "skins" || !canvasRef.current) return;
+    const viewer = new SkinViewer({
+      canvas: canvasRef.current,
+      width: 340,
+      height: 340,
+      pixelRatio: Math.max(2, window.devicePixelRatio || 2),
+      zoom: 0.88
+    });
+    viewer.autoRotate = autoRotate;
+    viewer.autoRotateSpeed = 0.55;
+    viewerRef.current = viewer;
+
+    return () => {
+      viewer.dispose();
+      viewerRef.current = null;
+    };
+  }, [subTab]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    void viewer.loadSkin(activeAccount.skinDataUrl, { model: activeAccount.model });
+    if (activeAccount.capeDataUrl) {
+      void viewer.loadCape(activeAccount.capeDataUrl, { backEquipment: backEquip });
+    } else {
+      viewer.resetCape();
+    }
+  }, [activeAccount.skinDataUrl, activeAccount.model, activeAccount.capeDataUrl, backEquip, subTab]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    viewer.autoRotate = autoRotate;
+    if (anim === "idle") viewer.animation = new IdleAnimation();
+    else if (anim === "walk") viewer.animation = new WalkingAnimation();
+    else viewer.animation = new RunningAnimation();
+  }, [anim, autoRotate, subTab]);
+
+  const updateAccounts = (next: AccountsState, syncDisk = true) => {
+    setAccountsState(next);
+    saveAccountsState(next);
+    if (syncDisk) {
+      const current = getActiveAccount(next);
+      void syncAccountToDisk(current, instances.map(i => i.id));
+    }
+  };
+
+  const updateActiveAccount = (patch: Partial<MinecraftAccount>, syncDisk = true) => {
+    const next: AccountsState = {
+      ...accountsState,
+      accounts: accountsState.accounts.map(acc =>
+        acc.id === activeAccount.id ? { ...acc, ...patch } : acc
+      )
+    };
+    updateAccounts(next, syncDisk);
+  };
+
+  const applySkinTexture = async (skinDataUrl: string, model: "default" | "slim", label?: string) => {
+    const headDataUrl = await extractHeadFromSkin(skinDataUrl);
+    updateActiveAccount({ skinDataUrl, headDataUrl, model });
+    if (label) onToast?.(`Skin equipada: ${label}`);
+  };
+
+  const handleUploadSkin = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      await applySkinTexture(String(reader.result), activeAccount.model, file.name);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadCape = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      updateActiveAccount({ capeId: "custom", capeDataUrl: String(reader.result) });
+      onToast?.(`Capa equipada: ${file.name}`);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleImportByNick = async () => {
+    const nick = importNick.trim();
+    if (!nick || importing) return;
+    setImporting(true);
+    try {
+      const res = await invoke<{ skin_data_url: string; cape_data_url: string | null; slim: boolean }>(
+        "fetch_mc_player_skin",
+        { username: nick }
+      );
+      const headDataUrl = await extractHeadFromSkin(res.skin_data_url);
+      updateActiveAccount({
+        skinDataUrl: res.skin_data_url,
+        headDataUrl,
+        model: res.slim ? "slim" : "default",
+        capeId: res.cape_data_url ? "imported" : activeAccount.capeId,
+        capeDataUrl: res.cape_data_url ?? activeAccount.capeDataUrl
+      });
+      setImportNick("");
+      onToast?.(`Skin de "${nick}" importada`);
+    } catch (err) {
+      onToast?.(String(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const createAccount = async () => {
+    const clean = newAccountName.replace(/[^a-zA-Z0-9_]/g, "").trim();
+    if (!clean) return;
+    if (accountsState.accounts.some(a => a.username.toLowerCase() === clean.toLowerCase())) {
+      onToast?.("Ya existe una cuenta con ese nombre");
+      return;
+    }
+    const baseSkin = officialSkins.steve || buildFallbackSteveDataUrl();
+    const head = await extractHeadFromSkin(baseSkin);
+    const created: MinecraftAccount = {
+      id: crypto.randomUUID(),
+      username: clean,
+      type: "offline",
+      skinDataUrl: baseSkin,
+      headDataUrl: head,
+      model: "default",
+      capeId: null,
+      capeDataUrl: null,
+      createdAt: Date.now()
+    };
+    updateAccounts({ activeAccountId: created.id, accounts: [...accountsState.accounts, created] }, true);
+    setNewAccountName("");
+    onToast?.(`Cuenta "${clean}" activada`);
+  };
+
+  const availableCapes = DEFAULT_CAPES.filter(c => !!officialCapes[c.id]);
+
+  return (
+    <div className="sk-skins-page">
+      <header className="sk-skins-topbar">
+        <div className="sk-skins-title-wrap">
+          <h1>{subTab === "skins" ? "Skins" : "Cuentas"}</h1>
+          <span className="sk-active-user-pill">
+            <img src={activeAccount.headDataUrl || activeAccount.skinDataUrl} alt={activeAccount.username} />
+            <span>{activeAccount.username}</span>
+          </span>
+        </div>
+
+        <div className="sk-skins-top-actions">
+          <button
+            type="button"
+            className="sk-sync-pill-btn"
+            onClick={async () => {
+              await syncAccountToDisk(activeAccount, instances.map(i => i.id));
+              onToast?.(`Skin y capa de ${activeAccount.username} sincronizadas`);
+            }}
+            title="Motor Universal Offline activo (Vanilla, Fabric, Forge, NeoForge). Clic para sincronizar."
+          >
+            <ShieldCheck size={14} />
+            <span>Offline Sync</span>
+          </button>
+
+          <div className="sk-segmented">
+            <button
+              type="button"
+              className={subTab === "skins" ? "active" : ""}
+              onClick={() => setSubTab("skins")}
+            >
+              <Shirt size={14} />
+              <span>Skins</span>
+            </button>
+            <button
+              type="button"
+              className={subTab === "accounts" ? "active" : ""}
+              onClick={() => setSubTab("accounts")}
+            >
+              <Users size={14} />
+              <span>Cuentas ({accountsState.accounts.length})</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {subTab === "skins" ? (
+        <div className="sk-skins-grid">
+          <div className="sk-skin-col">
+            <div className="sk-skin-stage">
+              <canvas ref={canvasRef} />
+              <div className="sk-stage-dock">
+                {(
+                  [
+                    ["idle", "Quieto"],
+                    ["walk", "Caminar"],
+                    ["run", "Correr"]
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={anim === id ? "active" : ""}
+                    onClick={() => setAnim(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="sk-stage-dock-sep" />
+                <button
+                  type="button"
+                  className={activeAccount.model === "default" ? "active" : ""}
+                  onClick={() => updateActiveAccount({ model: "default" })}
+                >
+                  Clásico
+                </button>
+                <button
+                  type="button"
+                  className={activeAccount.model === "slim" ? "active" : ""}
+                  onClick={() => updateActiveAccount({ model: "slim" })}
+                >
+                  Slim
+                </button>
+                <span className="sk-stage-dock-sep" />
+                <button
+                  type="button"
+                  className={autoRotate ? "active" : ""}
+                  onClick={() => setAutoRotate(v => !v)}
+                  title="Rotación automática"
+                >
+                  <RotateCw size={12} />
+                </button>
+              </div>
+            </div>
+
+            <div className="sk-skin-actions-row">
+              <label className="sk-upload-btn">
+                <Upload size={14} />
+                <span>Subir .png</span>
+                <input type="file" accept="image/png" onChange={handleUploadSkin} />
+              </label>
+
+              <input
+                className="sk-input"
+                style={{ flex: 1, minWidth: 0, height: 36 }}
+                placeholder="Importar nick..."
+                value={importNick}
+                onChange={e => setImportNick(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Enter") void handleImportByNick();
+                }}
+              />
+              <button
+                type="button"
+                className="sk-icon-square"
+                style={{ width: 36, height: 36 }}
+                disabled={importing || !importNick.trim()}
+                onClick={() => void handleImportByNick()}
+                title="Importar desde Mojang"
+              >
+                {importing ? <LoaderCircle className="mods-spinner" size={14} /> : <Download size={14} />}
+              </button>
+            </div>
+
+            <div className="sk-cape-box">
+              <div className="sk-cape-head">
+                <span>Capa</span>
+                {activeAccount.capeDataUrl && (
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      className={`sk-cape-pill ${backEquip === "cape" ? "active" : ""}`}
+                      style={{ height: 22, padding: "0 8px", fontSize: 10.5 }}
+                      onClick={() => setBackEquip("cape")}
+                    >
+                      Capa
+                    </button>
+                    <button
+                      type="button"
+                      className={`sk-cape-pill ${backEquip === "elytra" ? "active" : ""}`}
+                      style={{ height: 22, padding: "0 8px", fontSize: 10.5 }}
+                      onClick={() => setBackEquip("elytra")}
+                    >
+                      Elytra
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="sk-cape-list">
+                <button
+                  type="button"
+                  className={`sk-cape-pill ${!activeAccount.capeDataUrl ? "active" : ""}`}
+                  onClick={() => updateActiveAccount({ capeId: null, capeDataUrl: null })}
+                >
+                  Ninguna
+                </button>
+                {availableCapes.map(c => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`sk-cape-pill ${activeAccount.capeId === c.id ? "active" : ""}`}
+                    onClick={() => {
+                      updateActiveAccount({ capeId: c.id, capeDataUrl: officialCapes[c.id] });
+                      onToast?.(`Capa "${c.name}" equipada`);
+                    }}
+                  >
+                    <span className="sk-cape-dot" style={{ background: c.color }} />
+                    <span>{c.name}</span>
+                  </button>
+                ))}
+                <label className="sk-cape-pill" style={{ cursor: "pointer", position: "relative" }}>
+                  <Upload size={11} />
+                  <span>Subir</span>
+                  <input
+                    type="file"
+                    accept="image/png"
+                    onChange={handleUploadCape}
+                    style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div className="sk-presets-panel">
+            <div className="sk-presets-head">
+              <strong>Skins por defecto</strong>
+              <span>Clic para equipar</span>
+            </div>
+
+            {loadingOfficial && Object.keys(thumbs3d).length === 0 ? (
+              <div className="mods-loading" style={{ minHeight: 280 }}>
+                <LoaderCircle className="mods-spinner" size={24} />
+                <span>Cargando modelos 3D...</span>
+              </div>
+            ) : Object.keys(thumbs3d).length === 0 ? (
+              <div className="nx-empty-library">
+                <p>Sin conexión para descargar presets. Puedes subir un .png a la izquierda.</p>
+              </div>
+            ) : (
+              <div className="sk-presets-grid">
+                {DEFAULT_SKINS.filter(def => !!officialSkins[def.id]).map(def => {
+                  const isActive = activeAccount.skinDataUrl === officialSkins[def.id];
+                  const thumb = thumbs3d[def.id];
+                  return (
+                    <button
+                      key={def.id}
+                      type="button"
+                      className={`sk-preset-tile ${isActive ? "active" : ""}`}
+                      onClick={() => void applySkinTexture(officialSkins[def.id], def.model, def.name)}
+                    >
+                      {thumb ? (
+                        <img src={thumb} alt={def.name} />
+                      ) : (
+                        <LoaderCircle className="mods-spinner" size={18} />
+                      )}
+                      <span>{def.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="sk-acc-create-bar">
+            <UserPlus size={16} color="var(--nx-accent)" />
+            <input
+              maxLength={16}
+              placeholder="Nueva cuenta offline (nombre de jugador)..."
+              value={newAccountName}
+              onChange={e => setNewAccountName(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
+              onKeyDown={e => {
+                if (e.key === "Enter") void createAccount();
+              }}
+            />
+            <button
+              type="button"
+              className="sk-add-btn"
+              disabled={!newAccountName.trim()}
+              onClick={() => void createAccount()}
+            >
+              <Plus size={14} /> Añadir
+            </button>
+          </div>
+
+          <div className="sk-acc-list">
+            {accountsState.accounts.map(acc => {
+              const isCurrent = acc.id === activeAccount.id;
+              const isEditing = editingId === acc.id;
+
+              return (
+                <div className={`sk-acc-row ${isCurrent ? "active" : ""}`} key={acc.id}>
+                  <div className="sk-acc-left">
+                    <div className="sk-acc-head">
+                      <img src={acc.headDataUrl || acc.skinDataUrl} alt={acc.username} />
+                    </div>
+                    <div>
+                      {isEditing ? (
+                        <div className="sk-inline-controls">
+                          <input
+                            className="sk-input"
+                            style={{ height: 30 }}
+                            maxLength={16}
+                            value={editingName}
+                            onChange={e =>
+                              setEditingName(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="sk-add-btn"
+                            style={{ height: 30 }}
+                            onClick={() => {
+                              const clean = editingName.trim();
+                              if (clean) {
+                                updateAccounts({
+                                  ...accountsState,
+                                  accounts: accountsState.accounts.map(a =>
+                                    a.id === acc.id ? { ...a, username: clean } : a
+                                  )
+                                });
+                                onToast?.(`Cuenta renombrada a "${clean}"`);
+                              }
+                              setEditingId(null);
+                            }}
+                          >
+                            <Check size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <strong style={{ fontSize: 13.5, display: "block" }}>{acc.username}</strong>
+                          <span style={{ fontSize: 11.5, color: "var(--nx-text-muted)" }}>
+                            Offline · {acc.model === "slim" ? "Slim" : "Clásico"}
+                            {acc.capeDataUrl ? " · Capa" : ""}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="sk-inline-controls">
+                    {!isCurrent ? (
+                      <button
+                        type="button"
+                        className="sk-add-btn"
+                        style={{ height: 32 }}
+                        onClick={() => {
+                          updateAccounts({ ...accountsState, activeAccountId: acc.id });
+                          onToast?.(`Cuenta activa: ${acc.username}`);
+                        }}
+                      >
+                        Usar
+                      </button>
+                    ) : (
+                      <span className="sk-installed-badge" style={{ marginRight: 6 }}>
+                        <Check size={13} /> Activa
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="sk-icon-square"
+                      style={{ width: 32, height: 32 }}
+                      onClick={() => {
+                        updateAccounts({ ...accountsState, activeAccountId: acc.id }, false);
+                        setSubTab("skins");
+                      }}
+                      title="Editar skin"
+                    >
+                      <Shirt size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sk-icon-square"
+                      style={{ width: 32, height: 32 }}
+                      onClick={() => {
+                        setEditingId(acc.id);
+                        setEditingName(acc.username);
+                      }}
+                      title="Renombrar"
+                    >
+                      <Edit3 size={14} />
+                    </button>
+                    {accountsState.accounts.length > 1 && (
+                      <button
+                        type="button"
+                        className="sk-icon-square"
+                        style={{ width: 32, height: 32, color: "#f87171" }}
+                        onClick={() => {
+                          const rest = accountsState.accounts.filter(a => a.id !== acc.id);
+                          const nextActive =
+                            acc.id === activeAccount.id ? rest[0].id : activeAccount.id;
+                          updateAccounts({ activeAccountId: nextActive, accounts: rest });
+                          onToast?.(`Cuenta "${acc.username}" eliminada`);
+                        }}
+                        title="Eliminar"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
