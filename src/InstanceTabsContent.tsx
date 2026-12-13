@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
 import {
   ArrowUp,
   Copy,
@@ -14,6 +13,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
+import ConfirmModal from "./ConfirmModal";
 
 interface WorldInfo {
   name: string;
@@ -65,13 +65,18 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
   const [logText, setLogText] = useState("");
   const [logSearch, setLogSearch] = useState("");
   const [loading, setLoading] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   const openSubfolder = async (sub: string) => {
     try {
-      const gameDir = await invoke<string>("get_game_directory");
-      const root = instanceId === "default" ? gameDir : `${gameDir}\\instances\\${instanceId}`;
-      const target = sub ? `${root}\\${sub.replace(/\//g, "\\")}` : root;
-      await openPath(target).catch(() => openPath(root));
+      await invoke("open_instance_folder_in_explorer", {
+        instanceId,
+        subpath: sub || null
+      });
     } catch (err) {
       onToast?.(String(err));
     }
@@ -117,9 +122,25 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
     return () => window.clearInterval(timer);
   }, [instanceId, tab]);
 
+  const confirmEl = (
+    <ConfirmModal
+      open={!!confirmState}
+      title={confirmState?.title ?? ""}
+      message={confirmState?.message ?? ""}
+      confirmLabel="Eliminar"
+      onCancel={() => setConfirmState(null)}
+      onConfirm={() => {
+        const fn = confirmState?.onConfirm;
+        setConfirmState(null);
+        if (fn) void fn();
+      }}
+    />
+  );
+
   if (tab === "Mundos") {
     return (
       <div className="sk-tab-panel">
+        {confirmEl}
         <div className="sk-tab-toolbar">
           <span>{worlds.length} mundos encontrados en saves/</span>
           <div className="sk-inline-controls">
@@ -172,14 +193,19 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
                     type="button"
                     className="sk-action-icon danger"
                     title="Eliminar mundo"
-                    onClick={async () => {
-                      if (!window.confirm(`¿Eliminar el mundo "${w.name}" permanentemente?`)) return;
-                      await invoke("delete_instance_entry", {
-                        instanceId,
-                        relativePath: `saves/${w.name}`
+                    onClick={() => {
+                      setConfirmState({
+                        title: "Eliminar mundo",
+                        message: `¿Eliminar el mundo "${w.name}" permanentemente? Esta acción no se puede deshacer.`,
+                        onConfirm: async () => {
+                          await invoke("delete_instance_entry", {
+                            instanceId,
+                            relativePath: `saves/${w.name}`
+                          });
+                          onToast?.(`Mundo "${w.name}" eliminado`);
+                          void loadTab();
+                        }
                       });
-                      onToast?.(`Mundo "${w.name}" eliminado`);
-                      void loadTab();
                     }}
                   >
                     <Trash2 size={14} />
@@ -256,6 +282,7 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
 
     return (
       <div className="sk-tab-panel">
+        {confirmEl}
         <div className="sk-tab-toolbar">
           <div className="sk-inline-controls">
             {subpath && (
@@ -312,11 +339,16 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
                       type="button"
                       className="sk-action-icon danger"
                       title="Eliminar"
-                      onClick={async () => {
-                        if (!window.confirm(`¿Eliminar "${f.name}"?`)) return;
-                        await invoke("delete_instance_entry", { instanceId, relativePath: rel });
-                        onToast?.(`Eliminado: ${f.name}`);
-                        void loadTab();
+                      onClick={() => {
+                        setConfirmState({
+                          title: "Eliminar archivo o carpeta",
+                          message: `¿Eliminar "${f.name}" permanentemente?`,
+                          onConfirm: async () => {
+                            await invoke("delete_instance_entry", { instanceId, relativePath: rel });
+                            onToast?.(`Eliminado: ${f.name}`);
+                            void loadTab();
+                          }
+                        });
                       }}
                     >
                       <Trash2 size={14} />
@@ -331,7 +363,6 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
     );
   }
 
-  // CONSOLA
   const filteredLines = logSearch.trim()
     ? logText
         .split("\n")

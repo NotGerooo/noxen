@@ -77,6 +77,7 @@ export default function SkinsPage({
   const [importing, setImporting] = useState(false);
 
   const [newAccountName, setNewAccountName] = useState("");
+  const newAccountInputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
 
@@ -233,27 +234,44 @@ export default function SkinsPage({
 
   const createAccount = async () => {
     const clean = newAccountName.replace(/[^a-zA-Z0-9_]/g, "").trim();
-    if (!clean) return;
+    if (!clean) {
+      newAccountInputRef.current?.focus();
+      onToast?.("Escribe el nombre de jugador para la nueva cuenta");
+      return;
+    }
     if (accountsState.accounts.some(a => a.username.toLowerCase() === clean.toLowerCase())) {
       onToast?.("Ya existe una cuenta con ese nombre");
       return;
     }
-    const baseSkin = officialSkins.steve || buildFallbackSteveDataUrl();
-    const head = await extractHeadFromSkin(baseSkin);
-    const created: MinecraftAccount = {
-      id: crypto.randomUUID(),
-      username: clean,
-      type: "offline",
-      skinDataUrl: baseSkin,
-      headDataUrl: head,
-      model: "default",
-      capeId: null,
-      capeDataUrl: null,
-      createdAt: Date.now()
-    };
-    updateAccounts({ activeAccountId: created.id, accounts: [...accountsState.accounts, created] }, true);
-    setNewAccountName("");
-    onToast?.(`Cuenta "${clean}" activada`);
+    try {
+      const baseSkin = officialSkins.steve || buildFallbackSteveDataUrl();
+      const head = await extractHeadFromSkin(baseSkin).catch(() => baseSkin);
+      const id =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `acc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const created: MinecraftAccount = {
+        id,
+        username: clean,
+        type: "offline",
+        skinDataUrl: baseSkin,
+        headDataUrl: head,
+        model: "default",
+        capeId: null,
+        capeDataUrl: null,
+        createdAt: Date.now()
+      };
+      setAccountsState(prev => {
+        const next: AccountsState = { activeAccountId: created.id, accounts: [...prev.accounts, created] };
+        saveAccountsState(next);
+        void syncAccountToDisk(created, instances.map(i => i.id));
+        return next;
+      });
+      setNewAccountName("");
+      onToast?.(`Cuenta "${clean}" creada y activada`);
+    } catch (err) {
+      onToast?.(`No se pudo crear la cuenta: ${String(err)}`);
+    }
   };
 
   const availableCapes = DEFAULT_CAPES.filter(c => !!officialCapes[c.id]);
@@ -489,6 +507,7 @@ export default function SkinsPage({
             <UserPlus size={16} color="var(--nx-accent)" />
             <input
               maxLength={16}
+              ref={newAccountInputRef}
               placeholder="Nueva cuenta offline (nombre de jugador)..."
               value={newAccountName}
               onChange={e => setNewAccountName(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
@@ -499,7 +518,6 @@ export default function SkinsPage({
             <button
               type="button"
               className="sk-add-btn"
-              disabled={!newAccountName.trim()}
               onClick={() => void createAccount()}
             >
               <Plus size={14} /> Añadir

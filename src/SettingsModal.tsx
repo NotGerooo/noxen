@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import NoxenLogo from "./NoxenLogo";
-import { openPath } from "@tauri-apps/plugin-opener";
 import {
   Bell,
   Check,
@@ -45,6 +44,16 @@ interface LauncherSettings {
   theme: string;
   memory_mb: number;
   java_path: string | null;
+  jvm_args?: string;
+  concurrent_downloads?: number;
+  auto_manage_java?: boolean;
+  default_width?: number;
+  default_height?: number;
+  start_fullscreen?: boolean;
+  pre_launch_hook?: string;
+  post_exit_hook?: string;
+  verify_integrity?: boolean;
+  hide_username_in_logs?: boolean;
 }
 
 interface JavaInfo {
@@ -62,14 +71,14 @@ interface SettingsModalProps {
 }
 
 const TABS: { id: SettingsTab; label: string; subtitle: string; icon: typeof Settings }[] = [
-  { id: "general", label: "General", subtitle: "Perfil, idioma y comportamiento de lanzamiento", icon: Settings },
+  { id: "general", label: "General", subtitle: "Perfil, comportamiento al iniciar y descargas", icon: Settings },
   { id: "appearance", label: "Apariencia", subtitle: "Personaliza el aspecto de tu aplicación", icon: Palette },
   { id: "java", label: "Java", subtitle: "Entorno de ejecución, memoria y argumentos JVM", icon: Coffee },
   { id: "storage", label: "Almacenamiento", subtitle: "Rutas de juego, caché e integridad de archivos", icon: HardDrive },
-  { id: "defaults", label: "Opciones predeterminadas", subtitle: "Valores base al crear nuevas instancias", icon: SlidersHorizontal },
-  { id: "privacy", label: "Privacidad", subtitle: "Seguridad de mods, presencia y registros", icon: Shield },
-  { id: "notifications", label: "Notificaciones", subtitle: "Alertas de descargas, actualizaciones y errores", icon: Bell },
-  { id: "about", label: "Acerca de", subtitle: "Información de versión y plataforma", icon: Info }
+  { id: "defaults", label: "Opciones predeterminadas", subtitle: "Resolución, cargador y hooks al iniciar", icon: SlidersHorizontal },
+  { id: "privacy", label: "Privacidad y registros", subtitle: "Protección en consola de logs", icon: Shield },
+  { id: "notifications", label: "Notificaciones", subtitle: "Alertas de avisos, descargas y cierres", icon: Bell },
+  { id: "about", label: "Acerca de", subtitle: "Información de versión y comprobación en GitHub", icon: Info }
 ];
 
 export default function SettingsModal({
@@ -88,6 +97,7 @@ export default function SettingsModal({
   const [directory, setDirectory] = useState("");
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -101,6 +111,19 @@ export default function SettingsModal({
         setMemoryMb(loaded.memory_mb || 4096);
         setJavaPath(loaded.java_path ?? "");
         setDirectory(dir);
+        setUi(prev => ({
+          ...prev,
+          jvmArgs: loaded.jvm_args ?? prev.jvmArgs,
+          concurrentDownloads: loaded.concurrent_downloads ?? prev.concurrentDownloads,
+          autoManageJava: loaded.auto_manage_java ?? prev.autoManageJava,
+          defaultWidth: loaded.default_width ?? prev.defaultWidth,
+          defaultHeight: loaded.default_height ?? prev.defaultHeight,
+          startFullscreen: loaded.start_fullscreen ?? prev.startFullscreen,
+          preLaunchHook: loaded.pre_launch_hook ?? prev.preLaunchHook,
+          postExitHook: loaded.post_exit_hook ?? prev.postExitHook,
+          verifyIntegrity: loaded.verify_integrity ?? prev.verifyIntegrity,
+          hideUsernameInLogs: loaded.hide_username_in_logs ?? prev.hideUsernameInLogs
+        }));
 
         const java = loaded.java_path
           ? await invoke<JavaInfo>("validate_java", { path: loaded.java_path }).catch(() =>
@@ -144,14 +167,24 @@ export default function SettingsModal({
         settings: {
           theme: backendTheme,
           memory_mb: memoryMb,
-          java_path: javaPath.trim() || null
+          java_path: javaPath.trim() || null,
+          jvm_args: ui.jvmArgs,
+          concurrent_downloads: ui.concurrentDownloads,
+          auto_manage_java: ui.autoManageJava,
+          default_width: ui.defaultWidth,
+          default_height: ui.defaultHeight,
+          start_fullscreen: ui.startFullscreen,
+          pre_launch_hook: ui.preLaunchHook,
+          post_exit_hook: ui.postExitHook,
+          verify_integrity: ui.verifyIntegrity,
+          hide_username_in_logs: ui.hideUsernameInLogs
         }
       });
       saveUiSettings(ui);
       applyAppearanceToDom(ui);
       const cleanName = localUsername.replace(/[^a-zA-Z0-9_]/g, "").trim() || "Player";
       onChangeUsername(cleanName);
-      onToast("Ajustes guardados");
+      onToast("Ajustes guardados y aplicados");
     } catch (err) {
       onToast(`Error al guardar: ${String(err)}`);
     } finally {
@@ -174,12 +207,47 @@ export default function SettingsModal({
     }
   };
 
+  const browseJava = async () => {
+    try {
+      const picked = await invoke<string | null>("pick_java_executable");
+      if (picked) {
+        setJavaPath(picked);
+        const info = await invoke<JavaInfo>("validate_java", { path: picked });
+        setJavaInfo(info);
+        onToast(info.installed ? "Java seleccionado y validado" : "El archivo seleccionado no es un Java válido");
+      }
+    } catch (err) {
+      onToast(String(err));
+    }
+  };
+
   const clearCache = () => {
     const keys = Object.keys(localStorage).filter(
-      k => k.startsWith("noxen-cache") || k.startsWith("modrinth-")
+      k =>
+        k.startsWith("noxen-cache") ||
+        k.startsWith("modrinth-") ||
+        k === "noxen-mc-iso-cache-v1" ||
+        k === "noxen-official-textures-v2"
     );
     keys.forEach(k => localStorage.removeItem(k));
-    onToast("Caché temporal limpiada");
+    onToast(`Caché temporal limpiada (${keys.length} entradas)`);
+  };
+
+  const checkUpdatesFromGithub = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await fetch("https://api.github.com/repos/NotGerooo/noxen/commits/main");
+      if (!res.ok) throw new Error("No se pudo conectar con GitHub");
+      const data = await res.json();
+      const sha = String(data?.sha || "").slice(0, 7);
+      const msg = String(data?.commit?.message || "").split("\n")[0];
+      onToast(sha ? `Último commit en main (${sha}): ${msg}` : "Estás conectado al repositorio oficial");
+    } catch {
+      onToast("No se pudo consultar GitHub en este momento");
+    } finally {
+      setCheckingUpdate(false);
+    }
   };
 
   const activeTabMeta = TABS.find(t => t.id === tab) ?? TABS[0];
@@ -246,44 +314,6 @@ export default function SettingsModal({
                       onChange={e => setLocalUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
                     />
                   </div>
-
-                  <div className="sk-setting-row">
-                    <div className="sk-setting-copy">
-                      <strong>Idioma</strong>
-                      <span>Idioma principal de la interfaz de Noxen</span>
-                    </div>
-                    <SkSelect
-                      minWidth={165}
-                      value={ui.language}
-                      onChange={val => updateUi("language", val)}
-                      options={[
-                        { value: "es", label: "Español" },
-                        { value: "en", label: "English" },
-                        { value: "pt", label: "Português" }
-                      ]}
-                    />
-                  </div>
-
-                  <div className="sk-setting-row">
-                    <div className="sk-setting-copy">
-                      <strong>Canal de actualizaciones</strong>
-                      <span>Recibe versiones estables o compilaciones beta anticipadas</span>
-                    </div>
-                    <div className="sk-segmented">
-                      <button
-                        className={ui.updateChannel === "stable" ? "active" : ""}
-                        onClick={() => updateUi("updateChannel", "stable")}
-                      >
-                        Estable
-                      </button>
-                      <button
-                        className={ui.updateChannel === "beta" ? "active" : ""}
-                        onClick={() => updateUi("updateChannel", "beta")}
-                      >
-                        Beta
-                      </button>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="sk-group-card">
@@ -303,7 +333,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
                       <strong>Al iniciar Minecraft</strong>
-                      <span>Qué hace el launcher cuando el juego arranca</span>
+                      <span>Minimiza o oculta el launcher y lo restaura cuando cierres el juego</span>
                     </div>
                     <SkSelect
                       minWidth={210}
@@ -320,7 +350,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
                       <strong>Descargas paralelas</strong>
-                      <span>Hilos simultáneos para acelerar librerías y modpacks</span>
+                      <span>Hilos simultáneos reales al descargar librerías y modpacks</span>
                     </div>
                     <SkSelect
                       minWidth={210}
@@ -338,7 +368,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
                       <strong>Mostrar versiones Snapshot</strong>
-                      <span>Incluye snapshots semanales y versiones experimentales</span>
+                      <span>Incluye snapshots semanales y versiones experimentales por defecto</span>
                     </div>
                     <button
                       className={`sk-switch ${ui.showSnapshots ? "on" : ""}`}
@@ -361,19 +391,6 @@ export default function SettingsModal({
                       value={ui.curseforgeApiKey ?? ""}
                       onChange={e => updateUi("curseforgeApiKey", e.target.value)}
                     />
-                  </div>
-
-                  <div className="sk-setting-row">
-                    <div className="sk-setting-copy">
-                      <strong>Aceleración por hardware</strong>
-                      <span>Usa la GPU para suavizar animaciones y desenfoques</span>
-                    </div>
-                    <button
-                      className={`sk-switch ${ui.hardwareAcceleration ? "on" : ""}`}
-                      onClick={() => updateUi("hardwareAcceleration", !ui.hardwareAcceleration)}
-                    >
-                      <span className="sk-switch-thumb" />
-                    </button>
                   </div>
                 </div>
               </>
@@ -515,7 +532,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
                       <strong>Diseño</strong>
-                      <span>Dos barras laterales, navegación compacta con iconos</span>
+                      <span>Dos barras laterales o vista limpia clásica</span>
                     </div>
                     <div className="sk-segmented">
                       <button
@@ -618,8 +635,8 @@ export default function SettingsModal({
                 <div className="sk-group-card">
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
-                      <strong>Gestión automática de Java</strong>
-                      <span>Selecciona la versión óptima de Java según la versión de Minecraft</span>
+                      <strong>Selección automática de Java según versión de MC</strong>
+                      <span>Usa Java 21 para 1.20.5+/26.x, Java 17 para 1.18-1.20.4 y Java 8 para antiguas</span>
                     </div>
                     <button
                       className={`sk-switch ${ui.autoManageJava ? "on" : ""}`}
@@ -644,7 +661,7 @@ export default function SettingsModal({
                       style={{ accentColor: ui.accentColor, width: "100%" }}
                     />
                     <div className="sk-ram-presets">
-                      {[2048, 4096, 6144, 8192, 12288].map(val => (
+                      {[2048, 4096, 6144, 8192, 12288, 16384].map(val => (
                         <button
                           key={val}
                           className={memoryMb === val ? "active" : ""}
@@ -666,11 +683,14 @@ export default function SettingsModal({
                     <div className="sk-inline-controls">
                       <input
                         className="sk-input"
-                        style={{ flex: 1, minWidth: 220 }}
+                        style={{ flex: 1, minWidth: 200 }}
                         value={javaPath}
                         placeholder="Detección automática del sistema"
                         onChange={e => setJavaPath(e.target.value)}
                       />
+                      <button className="sk-btn-secondary" onClick={() => void browseJava()}>
+                        <FolderOpen size={13} /> Examinar
+                      </button>
                       <button
                         className="sk-btn-secondary"
                         onClick={checkJava}
@@ -698,7 +718,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row vertical">
                     <div className="sk-setting-copy">
                       <strong>Argumentos JVM predeterminados</strong>
-                      <span>Banderas adicionales para optimización de garbage collector</span>
+                      <span>Flags aplicados al lanzar cualquier instancia sin override propio</span>
                     </div>
                     <input
                       className="sk-input"
@@ -722,7 +742,7 @@ export default function SettingsModal({
                     <div className="sk-inline-controls">
                       <button
                         className="sk-btn-secondary"
-                        onClick={() => openPath(directory)}
+                        onClick={() => { void invoke("open_folder_in_explorer", { path: directory }).catch(err => onToast(String(err))); }}
                         disabled={!directory}
                       >
                         <FolderOpen size={14} /> Abrir carpeta
@@ -744,19 +764,6 @@ export default function SettingsModal({
                 <div className="sk-group-card">
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
-                      <strong>Aislamiento por instancia</strong>
-                      <span>Separa carpetas de mods, configs y mundos entre cada instancia</span>
-                    </div>
-                    <button
-                      className={`sk-switch ${ui.separateInstanceDirs ? "on" : ""}`}
-                      onClick={() => updateUi("separateInstanceDirs", !ui.separateInstanceDirs)}
-                    >
-                      <span className="sk-switch-thumb" />
-                    </button>
-                  </div>
-
-                  <div className="sk-setting-row">
-                    <div className="sk-setting-copy">
                       <strong>Verificar integridad al iniciar</strong>
                       <span>Comprueba hashes de librerías antes de lanzar el juego</span>
                     </div>
@@ -770,8 +777,8 @@ export default function SettingsModal({
 
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
-                      <strong>Limpiar caché de contenido</strong>
-                      <span>Libera datos temporales de búsquedas en Modrinth</span>
+                      <strong>Limpiar caché temporal</strong>
+                      <span>Libera datos temporales de búsquedas, iconos renderizados y texturas</span>
                     </div>
                     <button className="sk-btn-secondary" onClick={clearCache}>
                       <Trash2 size={14} /> Limpiar caché
@@ -786,8 +793,8 @@ export default function SettingsModal({
                 <div className="sk-group-card">
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
-                      <strong>Resolución de ventana</strong>
-                      <span>Dimensiones iniciales del juego en modo ventana</span>
+                      <strong>Resolución de ventana por defecto</strong>
+                      <span>Dimensiones enviadas a Minecraft al iniciar en modo ventana</span>
                     </div>
                     <div className="sk-inline-controls">
                       <input
@@ -809,7 +816,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy">
                       <strong>Iniciar en pantalla completa</strong>
-                      <span>Lanza nuevas instancias en fullscreen automáticamente</span>
+                      <span>Lanza Minecraft en fullscreen por defecto</span>
                     </div>
                     <button
                       className={`sk-switch ${ui.startFullscreen ? "on" : ""}`}
@@ -840,7 +847,7 @@ export default function SettingsModal({
                   <div className="sk-setting-row vertical">
                     <div className="sk-setting-copy">
                       <strong>Launch Hooks globales</strong>
-                      <span>Comandos opcionales antes de iniciar y al cerrar el juego</span>
+                      <span>Comandos ejecutados antes de abrir y al cerrar Minecraft (CMD / Shell)</span>
                     </div>
                     <input
                       className="sk-input"
@@ -863,51 +870,12 @@ export default function SettingsModal({
               <div className="sk-group-card">
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
-                    <strong>Discord Rich Presence</strong>
-                    <span>Muestra en Discord la instancia y versión que estás jugando</span>
-                  </div>
-                  <button
-                    className={`sk-switch ${ui.discordRpc ? "on" : ""}`}
-                    onClick={() => updateUi("discordRpc", !ui.discordRpc)}
-                  >
-                    <span className="sk-switch-thumb" />
-                  </button>
-                </div>
-
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy">
-                    <strong>Escáner de seguridad de mods</strong>
-                    <span>Verifica firmas y hashes SHA-512 antes de instalar archivos .jar</span>
-                  </div>
-                  <button
-                    className={`sk-switch ${ui.modSecurityScan ? "on" : ""}`}
-                    onClick={() => updateUi("modSecurityScan", !ui.modSecurityScan)}
-                  >
-                    <span className="sk-switch-thumb" />
-                  </button>
-                </div>
-
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy">
-                    <strong>Ocultar nombre en registros</strong>
-                    <span>Redacta tu nombre de usuario en logs compartidos y diagnósticos</span>
+                    <strong>Ocultar nombre de usuario en registros</strong>
+                    <span>Redacta tu usuario del sistema en la pestaña Consola (latest.log)</span>
                   </div>
                   <button
                     className={`sk-switch ${ui.hideUsernameInLogs ? "on" : ""}`}
                     onClick={() => updateUi("hideUsernameInLogs", !ui.hideUsernameInLogs)}
-                  >
-                    <span className="sk-switch-thumb" />
-                  </button>
-                </div>
-
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy">
-                    <strong>Reportes de errores anónimos</strong>
-                    <span>Ayuda a mejorar la estabilidad enviando trazas sin datos personales</span>
-                  </div>
-                  <button
-                    className={`sk-switch ${ui.anonymousTelemetry ? "on" : ""}`}
-                    onClick={() => updateUi("anonymousTelemetry", !ui.anonymousTelemetry)}
                   >
                     <span className="sk-switch-thumb" />
                   </button>
@@ -932,34 +900,8 @@ export default function SettingsModal({
 
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
-                    <strong>Descargas completadas</strong>
-                    <span>Avisa cuando una instancia o modpack termine de instalarse</span>
-                  </div>
-                  <button
-                    className={`sk-switch ${ui.notifyDownloads ? "on" : ""}`}
-                    onClick={() => updateUi("notifyDownloads", !ui.notifyDownloads)}
-                  >
-                    <span className="sk-switch-thumb" />
-                  </button>
-                </div>
-
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy">
-                    <strong>Actualizaciones de mods</strong>
-                    <span>Indica cuando haya nuevas versiones disponibles en Modrinth</span>
-                  </div>
-                  <button
-                    className={`sk-switch ${ui.notifyUpdates ? "on" : ""}`}
-                    onClick={() => updateUi("notifyUpdates", !ui.notifyUpdates)}
-                  >
-                    <span className="sk-switch-thumb" />
-                  </button>
-                </div>
-
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy">
                     <strong>Alertas de cierre inesperado</strong>
-                    <span>Muestra un resumen si Minecraft finaliza con un código de error</span>
+                    <span>Muestra un aviso si Minecraft se cierra con código de error</span>
                   </div>
                   <button
                     className={`sk-switch ${ui.notifyCrash ? "on" : ""}`}
@@ -985,16 +927,17 @@ export default function SettingsModal({
                   </div>
                   <button
                     className="sk-btn-secondary"
-                    onClick={() => onToast("Estás en la versión más reciente (0.1.0 Beta)")}
+                    disabled={checkingUpdate}
+                    onClick={() => void checkUpdatesFromGithub()}
                   >
-                    Buscar actualizaciones
+                    {checkingUpdate ? "Comprobando..." : "Comprobar en GitHub"}
                   </button>
                 </div>
 
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
                     <strong>Integraciones nativas</strong>
-                    <span>Modrinth API v2 · Gestión local de instancias · Java Runtime</span>
+                    <span>Modrinth API v2 · CurseForge · Agente Universal de Skins · Empaquetado .noxen</span>
                   </div>
                   <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>Activo</span>
                 </div>

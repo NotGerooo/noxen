@@ -4,6 +4,7 @@ import {
   Boxes,
   Check,
   Coffee,
+  FolderOpen,
   History,
   Keyboard,
   LayoutGrid,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   Terminal,
   Trash2,
+  Upload,
   Wrench,
   X
 } from "lucide-react";
@@ -21,6 +23,7 @@ import {
   getPresetMeta,
   saveInstanceCustomIcon
 } from "./instanceIcons";
+import { loadUiSettings } from "./settingsStore";
 
 export interface InstanceItem {
   id: string;
@@ -29,6 +32,15 @@ export interface InstanceItem {
   loader: string;
   java_path?: string | null;
   icon_preset?: string;
+  folder_name?: string | null;
+  custom_memory_mb?: number | null;
+  jvm_args?: string | null;
+  custom_window?: boolean;
+  window_width?: number | null;
+  window_height?: number | null;
+  fullscreen?: boolean | null;
+  pre_launch_hook?: string | null;
+  post_exit_hook?: string | null;
 }
 
 export interface MinecraftVersion {
@@ -48,10 +60,12 @@ type InstTab =
 
 interface InstanceSettingsModalProps {
   instance: InstanceItem;
+  allInstances?: InstanceItem[];
   versions: MinecraftVersion[];
   onSave: (updated: InstanceItem) => void;
   onRepair: (instance: InstanceItem) => void;
   onDelete: (instance: InstanceItem) => void;
+  onExport?: (instance: InstanceItem) => void;
   onClose: () => void;
   onToast?: (msg: string) => void;
 }
@@ -59,39 +73,61 @@ interface InstanceSettingsModalProps {
 const TABS: { id: InstTab; label: string; subtitle: string; icon: typeof LayoutGrid }[] = [
   { id: "general", label: "General", subtitle: "Nombre, icono y acciones de la instancia", icon: LayoutGrid },
   { id: "install", label: "Instalación", subtitle: "Versión de Minecraft y cargador de mods", icon: Boxes },
-  { id: "window", label: "Ventana", subtitle: "Resolución personalizada al iniciar el juego", icon: Monitor },
-  { id: "controls", label: "Controles", subtitle: "Atajos rápidos y perfil de entrada", icon: Keyboard },
-  { id: "java", label: "Java y Memoria", subtitle: "Ejecutable Java específico para esta instancia", icon: Coffee },
+  { id: "window", label: "Ventana", subtitle: "Resolución y pantalla completa al iniciar", icon: Monitor },
+  { id: "controls", label: "Controles y options.txt", subtitle: "Copia o limpia el perfil de controles de la instancia", icon: Keyboard },
+  { id: "java", label: "Java y Memoria", subtitle: "Ejecutable Java, RAM y flags JVM específicos", icon: Coffee },
   { id: "hooks", label: "Launch Hooks", subtitle: "Comandos previos y posteriores al juego", icon: Terminal },
-  { id: "inherited", label: "Opciones heredadas", subtitle: "Preferencias tomadas de los ajustes globales", icon: History }
+  { id: "inherited", label: "Opciones heredadas", subtitle: "Valores actuales tomados de los ajustes globales", icon: History }
 ];
 
 export default function InstanceSettingsModal({
   instance,
+  allInstances = [],
   versions,
   onSave,
   onRepair,
   onDelete,
+  onExport,
   onClose,
   onToast
 }: InstanceSettingsModalProps) {
+  const globalUi = loadUiSettings();
   const [tab, setTab] = useState<InstTab>("general");
   const [name, setName] = useState(instance.name);
   const [version, setVersion] = useState(instance.version);
   const [loader, setLoader] = useState(instance.loader);
-  const [iconPreset, setIconPreset] = useState(instance.icon_preset || "oak");
+  const [iconPreset, setIconPreset] = useState(instance.icon_preset || "lectern");
   const [customIcon, setCustomIcon] = useState<string | null>(() =>
     getInstanceCustomIcon(instance.id)
   );
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
 
   const [javaPath, setJavaPath] = useState(instance.java_path ?? "");
+  const [useCustomMem, setUseCustomMem] = useState(!!instance.custom_memory_mb);
+  const [customMemMb, setCustomMemMb] = useState(instance.custom_memory_mb ?? 4096);
+  const [instJvmArgs, setInstJvmArgs] = useState(instance.jvm_args ?? "");
   const [javaResult, setJavaResult] = useState("");
-  const [customWindow, setCustomWindow] = useState(false);
-  const [width, setWidth] = useState(1280);
-  const [height, setHeight] = useState(720);
-  const [preHook, setPreHook] = useState("");
-  const [postHook, setPostHook] = useState("");
+
+  const [customWindow, setCustomWindow] = useState(!!instance.custom_window);
+  const [width, setWidth] = useState(instance.window_width ?? globalUi.defaultWidth ?? 1280);
+  const [height, setHeight] = useState(instance.window_height ?? globalUi.defaultHeight ?? 720);
+  const [fullscreen, setFullscreen] = useState(instance.fullscreen ?? false);
+
+  const [preHook, setPreHook] = useState(instance.pre_launch_hook ?? "");
+  const [postHook, setPostHook] = useState(instance.post_exit_hook ?? "");
+
+  const [hasOptionsTxt, setHasOptionsTxt] = useState(false);
+  const [copySourceId, setCopySourceId] = useState("");
+  const [globalInfo, setGlobalInfo] = useState<{ memory_mb: number; java_path: string | null; jvm_args: string; default_width: number; default_height: number } | null>(null);
+
+  useEffect(() => {
+    invoke<boolean>("get_instance_options_status", { instanceId: instance.id })
+      .then(setHasOptionsTxt)
+      .catch(() => {});
+    invoke<{ memory_mb: number; java_path: string | null; jvm_args: string; default_width: number; default_height: number }>("load_launcher_settings")
+      .then(setGlobalInfo)
+      .catch(() => {});
+  }, [instance.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -116,6 +152,19 @@ export default function InstanceSettingsModal({
     }
   };
 
+  const browseJava = async () => {
+    try {
+      const picked = await invoke<string | null>("pick_java_executable");
+      if (picked) {
+        setJavaPath(picked);
+        const info = await invoke<{ installed: boolean; version: string | null; details: string }>("validate_java", { path: picked });
+        setJavaResult(info.installed ? `Java válido: ${info.version ?? "Detectado"}` : `No válido: ${info.details}`);
+      }
+    } catch (err) {
+      onToast?.(String(err));
+    }
+  };
+
   const handleSave = () => {
     const clean = name.trim() || instance.name;
     saveInstanceCustomIcon(instance.id, customIcon);
@@ -125,7 +174,15 @@ export default function InstanceSettingsModal({
       version,
       loader,
       icon_preset: iconPreset,
-      java_path: javaPath.trim() || null
+      java_path: javaPath.trim() || null,
+      custom_memory_mb: useCustomMem ? customMemMb : null,
+      jvm_args: instJvmArgs.trim() || null,
+      custom_window: customWindow,
+      window_width: customWindow ? width : null,
+      window_height: customWindow ? height : null,
+      fullscreen: customWindow ? fullscreen : null,
+      pre_launch_hook: preHook.trim() || null,
+      post_exit_hook: postHook.trim() || null
     });
     onToast?.("Ajustes de la instancia guardados");
     onClose();
@@ -133,6 +190,7 @@ export default function InstanceSettingsModal({
 
   const activeMeta = TABS.find(t => t.id === tab) ?? TABS[0];
   const presetMeta = getPresetMeta(iconPreset);
+  const otherInstances = allInstances.filter(i => i.id !== instance.id);
 
   return (
     <div className="sk-modal-backdrop" onClick={onClose}>
@@ -189,7 +247,7 @@ export default function InstanceSettingsModal({
                       onClick={() => setIconPickerOpen(true)}
                       title="Clic para cambiar o subir icono"
                     >
-                      {customIcon ? <img src={customIcon} alt={name} /> : <span>{presetMeta.short}</span>}
+                      {customIcon ? <img src={customIcon} alt={name} /> : presetMeta.svgDataUrl ? <img src={presetMeta.svgDataUrl} alt={name} /> : <span>{presetMeta.short}</span>}
                     </button>
                   </div>
 
@@ -212,7 +270,7 @@ export default function InstanceSettingsModal({
                     Acciones de instancia
                   </div>
                   <p style={{ margin: "0 0 12px", fontSize: 12, color: "var(--nx-text-muted)" }}>
-                    Repara o elimina esta instancia. Estas acciones no se pueden deshacer.
+                    Repara, exporta o elimina esta instancia y su carpeta.
                   </p>
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -229,6 +287,25 @@ export default function InstanceSettingsModal({
                         <span>Corregir archivos dañados y descargar elementos faltantes</span>
                       </div>
                     </button>
+
+                    {onExport && (
+                      <button
+                        type="button"
+                        className="sk-action-row-btn"
+                        onClick={() => {
+                          onClose();
+                          onExport(instance);
+                        }}
+                      >
+                        <div className="sk-action-badge" style={{ background: "rgba(var(--nx-accent-rgb), 0.16)", color: "var(--nx-accent)", border: "1px solid var(--nx-accent-border)" }}>
+                          <Upload size={18} />
+                        </div>
+                        <div className="sk-setting-copy">
+                          <strong>Exportar instancia (.noxen)</strong>
+                          <span>Empaqueta mods, configs, icono y mundos en un archivo .noxen</span>
+                        </div>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -292,8 +369,8 @@ export default function InstanceSettingsModal({
               <div className="sk-group-card">
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
-                    <strong>Usar resolución personalizada</strong>
-                    <span>Sobrescribe las dimensiones globales para esta instancia</span>
+                    <strong>Usar configuración de ventana personalizada</strong>
+                    <span>Sobrescribe la resolución global al iniciar esta instancia</span>
                   </div>
                   <button
                     type="button"
@@ -303,6 +380,22 @@ export default function InstanceSettingsModal({
                     <span className="sk-switch-thumb" />
                   </button>
                 </div>
+
+                <div className="sk-setting-row">
+                  <div className="sk-setting-copy">
+                    <strong>Pantalla completa</strong>
+                    <span>Inicia esta instancia directamente en modo fullscreen</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!customWindow}
+                    className={`sk-switch ${fullscreen ? "on" : ""}`}
+                    onClick={() => setFullscreen(!fullscreen)}
+                  >
+                    <span className="sk-switch-thumb" />
+                  </button>
+                </div>
+
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
                     <strong>Dimensiones</strong>
@@ -312,7 +405,7 @@ export default function InstanceSettingsModal({
                     <input
                       className="sk-input sk-input-sm"
                       type="number"
-                      disabled={!customWindow}
+                      disabled={!customWindow || fullscreen}
                       value={width}
                       onChange={e => setWidth(Number(e.target.value) || 1280)}
                     />
@@ -320,7 +413,7 @@ export default function InstanceSettingsModal({
                     <input
                       className="sk-input sk-input-sm"
                       type="number"
-                      disabled={!customWindow}
+                      disabled={!customWindow || fullscreen}
                       value={height}
                       onChange={e => setHeight(Number(e.target.value) || 720)}
                     />
@@ -333,54 +426,147 @@ export default function InstanceSettingsModal({
               <div className="sk-group-card">
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
-                    <strong>Perfil de controles aislado</strong>
-                    <span>Conserva options.txt independiente para esta instancia</span>
+                    <strong>Archivo options.txt de la instancia</strong>
+                    <span>{hasOptionsTxt ? "Configuración de teclas y vídeo guardada en la carpeta" : "Aún no se ha generado options.txt (se crea al iniciar)"}</span>
                   </div>
-                  <span style={{ fontSize: 12, color: "var(--nx-accent)" }}>Activo</span>
+                  <button
+                    type="button"
+                    className="sk-btn-secondary"
+                    onClick={() => {
+                      void invoke("open_instance_folder_in_explorer", { instanceId: instance.id, subpath: null }).catch(e => onToast?.(String(e)));
+                    }}
+                  >
+                    <FolderOpen size={13} /> Abrir carpeta
+                  </button>
                 </div>
+
+                {otherInstances.length > 0 && (
+                  <div className="sk-setting-row vertical">
+                    <div className="sk-setting-copy">
+                      <strong>Importar controles (options.txt) desde otra instancia</strong>
+                      <span>Copia teclas, sensibilidad y ajustes gráficos de otra instancia a esta</span>
+                    </div>
+                    <div className="sk-inline-controls" style={{ width: "100%" }}>
+                      <SkSelect
+                        fullWidth
+                        value={copySourceId || otherInstances[0].id}
+                        onChange={setCopySourceId}
+                        options={otherInstances.map(i => ({ value: i.id, label: `${i.name} (${i.loader} ${i.version})` }))}
+                      />
+                      <button
+                        type="button"
+                        className="sk-btn-secondary"
+                        onClick={async () => {
+                          const srcId = copySourceId || otherInstances[0].id;
+                          try {
+                            await invoke("copy_instance_options_txt", { sourceId: srcId, targetId: instance.id });
+                            setHasOptionsTxt(true);
+                            onToast?.("Controles (options.txt) copiados correctamente");
+                          } catch (err) {
+                            onToast?.(String(err));
+                          }
+                        }}
+                      >
+                        Copiar
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             {tab === "java" && (
-              <div className="sk-group-card">
-                <div className="sk-setting-row vertical">
-                  <div className="sk-setting-copy">
-                    <strong>Ruta personalizada de java.exe</strong>
-                    <span>Déjalo vacío para heredar el Java global de Ajustes</span>
-                  </div>
-                  <div className="sk-inline-controls">
-                    <input
-                      className="sk-input"
-                      style={{ flex: 1 }}
-                      value={javaPath}
-                      placeholder="Heredado de Ajustes globales"
-                      onChange={e => setJavaPath(e.target.value)}
-                    />
-                    <button type="button" className="sk-btn-secondary" onClick={validateJava}>
-                      <RefreshCw size={13} /> Validar
+              <>
+                <div className="sk-group-card">
+                  <div className="sk-setting-row">
+                    <div className="sk-setting-copy">
+                      <strong>Memoria RAM personalizada</strong>
+                      <span>Actívalo para usar una asignación de RAM distinta a la global</span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`sk-switch ${useCustomMem ? "on" : ""}`}
+                      onClick={() => setUseCustomMem(!useCustomMem)}
+                    >
+                      <span className="sk-switch-thumb" />
                     </button>
                   </div>
-                  {javaResult && <div className="sk-code-box">{javaResult}</div>}
+
+                  {useCustomMem && (
+                    <div className="sk-setting-row vertical">
+                      <div className="sk-setting-copy">
+                        <strong>Memoria asignada ({(customMemMb / 1024).toFixed(1)} GB)</strong>
+                        <span>Memoria máxima (-Xmx) para esta instancia</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1024}
+                        max={16384}
+                        step={512}
+                        value={customMemMb}
+                        onChange={e => setCustomMemMb(Number(e.target.value))}
+                        style={{ width: "100%", accentColor: "var(--nx-accent)" }}
+                      />
+                    </div>
+                  )}
                 </div>
-              </div>
+
+                <div className="sk-group-card">
+                  <div className="sk-setting-row vertical">
+                    <div className="sk-setting-copy">
+                      <strong>Ruta personalizada de java.exe</strong>
+                      <span>Déjalo vacío para heredar el Java global de Ajustes</span>
+                    </div>
+                    <div className="sk-inline-controls">
+                      <input
+                        className="sk-input"
+                        style={{ flex: 1 }}
+                        value={javaPath}
+                        placeholder="Heredado de Ajustes globales"
+                        onChange={e => setJavaPath(e.target.value)}
+                      />
+                      <button type="button" className="sk-btn-secondary" onClick={() => void browseJava()}>
+                        <FolderOpen size={13} /> Examinar
+                      </button>
+                      <button type="button" className="sk-btn-secondary" onClick={validateJava}>
+                        <RefreshCw size={13} /> Validar
+                      </button>
+                    </div>
+                    {javaResult && <div className="sk-code-box">{javaResult}</div>}
+                  </div>
+
+                  <div className="sk-setting-row vertical">
+                    <div className="sk-setting-copy">
+                      <strong>Argumentos JVM personalizados</strong>
+                      <span>Déjalo vacío para usar los argumentos JVM globales</span>
+                    </div>
+                    <input
+                      className="sk-input"
+                      placeholder={globalInfo?.jvm_args || "-XX:+UseG1GC ..."}
+                      value={instJvmArgs}
+                      onChange={e => setInstJvmArgs(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             {tab === "hooks" && (
               <div className="sk-group-card">
                 <div className="sk-setting-row vertical">
                   <div className="sk-setting-copy">
-                    <strong>Comandos de inicio y cierre</strong>
-                    <span>Se ejecutan únicamente al lanzar esta instancia</span>
+                    <strong>Comandos de inicio y cierre (CMD / Shell)</strong>
+                    <span>Se ejecutan en la carpeta de esta instancia antes de abrir o al cerrar el juego</span>
                   </div>
                   <input
                     className="sk-input"
-                    placeholder="Pre-launch command"
+                    placeholder="Pre-launch command (opcional)"
                     value={preHook}
                     onChange={e => setPreHook(e.target.value)}
                   />
                   <input
                     className="sk-input"
-                    placeholder="Post-exit command"
+                    placeholder="Post-exit command (opcional)"
                     value={postHook}
                     onChange={e => setPostHook(e.target.value)}
                   />
@@ -392,10 +578,44 @@ export default function InstanceSettingsModal({
               <div className="sk-group-card">
                 <div className="sk-setting-row">
                   <div className="sk-setting-copy">
-                    <strong>Memoria RAM y argumentos JVM</strong>
-                    <span>Heredados automáticamente desde Ajustes → Java</span>
+                    <strong>Memoria RAM efectiva</strong>
+                    <span>{useCustomMem ? "Personalizada en esta instancia" : "Heredada de Ajustes globales"}</span>
                   </div>
-                  <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>Global</span>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--nx-accent)" }}>
+                    {((useCustomMem ? customMemMb : globalInfo?.memory_mb ?? 4096) / 1024).toFixed(1)} GB
+                  </span>
+                </div>
+
+                <div className="sk-setting-row">
+                  <div className="sk-setting-copy">
+                    <strong>Java efectivo</strong>
+                    <span>{javaPath.trim() ? "Ruta personalizada" : "Global / Automático"}</span>
+                  </div>
+                  <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>
+                    {javaPath.trim() || globalInfo?.java_path || "Detección automática"}
+                  </span>
+                </div>
+
+                <div className="sk-setting-row">
+                  <div className="sk-setting-copy">
+                    <strong>Resolución efectiva</strong>
+                    <span>{customWindow ? "Personalizada en esta instancia" : "Heredada de Ajustes globales"}</span>
+                  </div>
+                  <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>
+                    {(customWindow ? fullscreen : globalUi.startFullscreen)
+                      ? "Pantalla completa"
+                      : `${customWindow ? width : globalInfo?.default_width ?? 1280} × ${customWindow ? height : globalInfo?.default_height ?? 720}`}
+                  </span>
+                </div>
+
+                <div className="sk-setting-row">
+                  <div className="sk-setting-copy">
+                    <strong>Argumentos JVM efectivos</strong>
+                    <span>{instJvmArgs.trim() ? "Personalizados" : "Heredados"}</span>
+                  </div>
+                  <code style={{ fontSize: 11, color: "var(--nx-text-muted)", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {instJvmArgs.trim() || globalInfo?.jvm_args || "-XX:+UseG1GC"}
+                  </code>
                 </div>
               </div>
             )}

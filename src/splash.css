@@ -1,4 +1,4 @@
-/* === PANTALLA DE CARGA INICIAL (SPLASH + TRANSICIÓN CINEMÁTICA) === */
+/* === PANTALLA DE CARGA DINÁMICA NOXEN === */
 .nx-splash {
   position: fixed;
   inset: 0;
@@ -7,149 +7,280 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   background:
-    radial-gradient(680px circle at 50% 44%, rgba(var(--nx-accent-rgb), 0.17), transparent 64%),
-    radial-gradient(420px circle at 50% 56%, rgba(var(--nx-accent-rgb), 0.08), transparent 70%),
-    #05060a;
+    radial-gradient(760px circle at 50% 42%, rgba(var(--nx-accent-rgb), 0.22), transparent 62%),
+    radial-gradient(520px circle at 30% 70%, rgba(56, 189, 248, 0.11), transparent 66%),
+    radial-gradient(520px circle at 72% 28%, rgba(var(--nx-accent-rgb), 0.14), transparent 68%),
+    #04050a;
   user-select: none;
   opacity: 1;
   transform: scale(1);
   will-change: opacity, transform;
   transition:
-    opacity 0.42s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.46s cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .nx-splash.exiting {
   opacity: 0;
-  transform: scale(1.045);
+  transform: scale(1.06);
   pointer-events: none;
 }
 
+.nx-splash-grid {
+  position: absolute;
+  inset: -40px;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(circle at 50% 48%, rgba(0, 0, 0, 0.85), transparent 70%);
+  animation: nx-grid-drift 14s linear infinite;
+  pointer-events: none;
+}
+
+.nx-splash-nebula {
+  position: absolute;
+  width: 540px;
+  height: 540px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(var(--nx-accent-rgb), 0.18),
+    rgba(56, 189, 248, 0.12),
+    rgba(217, 70, 239, 0.14),
+    rgba(var(--nx-accent-rgb), 0.18)
+  );
+  filter: blur(72px);
+  animation: nx-splash-spin 14s linear infinite;
+  pointer-events: none;
+}
+
+.nx-splash-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.nx-splash-particle {
+  position: absolute;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 10px rgba(var(--nx-accent-rgb), 0.9);
+  animation: nx-particle-rise 5s ease-in-out infinite;
+}
+
 .nx-splash-center {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
 }
 
 .nx-splash-logo-stage {
   position: relative;
-  width: 96px;
-  height: 96px;
+  width: 132px;
+  height: 132px;
   display: grid;
   place-items: center;
   will-change: transform, opacity;
-  transition:
-    transform 0.44s cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 0.32s ease;
+  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.32s ease;
 }
 
 .nx-splash.exiting .nx-splash-logo-stage {
-  transform: scale(1.22) translateY(-6px);
+  transform: scale(1.26) translateY(-8px);
   opacity: 0;
 }
 
 .nx-splash-aura {
   position: absolute;
-  inset: -14px;
+  inset: -16px;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(var(--nx-accent-rgb), 0.36), transparent 68%);
-  filter: blur(14px);
-  animation: nx-splash-breathe 2.2s ease-in-out infinite;
-  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.35s ease;
+  background: radial-gradient(circle, rgba(var(--nx-accent-rgb), 0.45), transparent 66%);
+  filter: blur(18px);
+  animation: nx-splash-breathe 2s ease-in-out infinite;
 }
 
-.nx-splash.exiting .nx-splash-aura {
-  transform: scale(1.8);
-  opacity: 0;
+.nx-splash-ripple {
+  position: absolute;
+  inset: 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(var(--nx-accent-rgb), 0.55);
+  animation: nx-ripple-out 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.nx-splash-ripple.delay {
+  animation-delay: 1.2s;
+}
+
+.nx-splash-ring-outer {
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  animation: nx-splash-spin-rev 8s linear infinite;
+}
+
+.nx-splash-node {
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--nx-accent-hover);
+  box-shadow: 0 0 12px var(--nx-accent), 0 0 22px #ffffff;
 }
 
 .nx-splash-orbit {
   position: absolute;
-  inset: 0;
-  border-radius: 28px;
+  inset: 12px;
+  border-radius: 30px;
   border: 1.5px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 24px rgba(var(--nx-accent-rgb), 0.14);
+  box-shadow: inset 0 0 26px rgba(var(--nx-accent-rgb), 0.18);
 }
 
 .nx-splash-orbit::after {
   content: "";
   position: absolute;
   inset: -2px;
-  border-radius: 30px;
-  padding: 1.5px;
+  border-radius: 32px;
+  padding: 2px;
   background: conic-gradient(
     from 0deg,
     transparent 0deg,
-    rgba(var(--nx-accent-rgb), 0.95) 65deg,
-    transparent 130deg,
+    rgba(var(--nx-accent-rgb), 1) 75deg,
+    rgba(255, 255, 255, 0.9) 92deg,
+    transparent 145deg,
     transparent 360deg
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: nx-splash-spin 1.35s linear infinite;
+  animation: nx-splash-spin 1.15s linear infinite;
 }
 
 .nx-splash-logo-box {
   position: relative;
   z-index: 2;
-  width: 68px;
-  height: 68px;
-  border-radius: 20px;
-  border: 1px solid rgba(var(--nx-accent-rgb), 0.38);
-  background: linear-gradient(155deg, rgba(22, 24, 36, 0.95), rgba(10, 11, 17, 0.96));
+  width: 78px;
+  height: 78px;
+  border-radius: 22px;
+  border: 1.5px solid rgba(var(--nx-accent-rgb), 0.5);
+  background: linear-gradient(155deg, rgba(16, 18, 28, 0.96), rgba(5, 6, 11, 0.98));
   display: grid;
   place-items: center;
   color: var(--nx-accent);
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.65),
-    0 0 28px rgba(var(--nx-accent-rgb), 0.22);
-  animation: nx-splash-float 2.2s ease-in-out infinite;
-}
-
-.nx-splash-logo-box svg {
-  filter: drop-shadow(0 0 12px rgba(var(--nx-accent-rgb), 0.5));
+    0 18px 44px rgba(0, 0, 0, 0.78),
+    0 0 34px rgba(var(--nx-accent-rgb), 0.34);
+  animation: nx-splash-transform 1.1s cubic-bezier(0.16, 1, 0.3, 1) forwards, nx-splash-float 2.6s ease-in-out 1.1s infinite;
 }
 
 .nx-splash-brand {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.24s ease;
+  gap: 12px;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
 }
 
 .nx-splash.exiting .nx-splash-brand {
-  transform: translateY(10px) scale(0.96);
+  transform: translateY(12px) scale(0.95);
   opacity: 0;
+}
+
+.nx-splash-wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .nx-splash-title {
   margin: 0;
   font-family: "Space Grotesk", sans-serif;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.24em;
-  text-indent: 0.24em;
-  color: var(--nx-text);
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+  color: #ffffff;
+  animation: nx-title-reveal 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.nx-splash-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--nx-accent-rgb), 0.45);
+  background: rgba(var(--nx-accent-rgb), 0.16);
+  color: var(--nx-accent-hover);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.nx-splash-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .nx-splash-track {
-  width: 170px;
-  height: 3px;
+  width: 210px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 
 .nx-splash-fill {
+  position: relative;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--nx-accent), var(--nx-accent-hover));
-  box-shadow: 0 0 12px rgba(var(--nx-accent-rgb), 0.75);
-  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(90deg, var(--nx-accent), #38bdf8, var(--nx-accent-hover));
+  background-size: 200% 100%;
+  box-shadow: 0 0 14px rgba(var(--nx-accent-rgb), 0.85);
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nx-gradient-flow 1.8s linear infinite;
+}
+
+.nx-splash-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: nx-sheen-slide 1.2s ease-in-out infinite;
+}
+
+.nx-splash-pct {
+  min-width: 34px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--nx-text-muted);
+  text-align: right;
+}
+
+.nx-splash-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.nx-splash-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--nx-accent);
+  box-shadow: 0 0 10px var(--nx-accent);
+  animation: nx-splash-breathe 1.1s ease-in-out infinite;
 }
 
 .nx-splash-status {
@@ -161,25 +292,10 @@
 }
 
 /* === REVELADO CINEMÁTICO DEL MENÚ DE INICIO === */
-.sk-app.boot-hidden .sk-header {
-  opacity: 0;
-  transform: translate3d(0, -10px, 0);
-}
-
-.sk-app.boot-hidden .sk-sidebar {
-  opacity: 0;
-  transform: translate3d(-18px, 0, 0) scale(0.975);
-}
-
-.sk-app.boot-hidden .sk-center-frame {
-  opacity: 0;
-  transform: translate3d(0, 16px, 0) scale(0.975);
-}
-
-.sk-app.boot-hidden .sk-right-rail {
-  opacity: 0;
-  transform: translate3d(18px, 0, 0) scale(0.975);
-}
+.sk-app.boot-hidden .sk-header { opacity: 0; transform: translate3d(0, -10px, 0); }
+.sk-app.boot-hidden .sk-sidebar { opacity: 0; transform: translate3d(-18px, 0, 0) scale(0.975); }
+.sk-app.boot-hidden .sk-center-frame { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.975); }
+.sk-app.boot-hidden .sk-right-rail { opacity: 0; transform: translate3d(18px, 0, 0) scale(0.975); }
 
 .sk-app.boot-entering .sk-header,
 .sk-app.boot-entering .sk-sidebar,
@@ -188,9 +304,7 @@
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   will-change: transform, opacity;
-  transition:
-    transform 0.48s cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 0.36s ease;
+  transition: transform 0.48s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.36s ease;
 }
 
 .sk-app.boot-entering .sk-header { transition-delay: 0.03s; }
@@ -198,46 +312,47 @@
 .sk-app.boot-entering .sk-center-frame { transition-delay: 0.08s; }
 .sk-app.boot-entering .sk-right-rail { transition-delay: 0.12s; }
 
-@keyframes nx-splash-spin {
-  to { transform: rotate(360deg); }
-}
+@keyframes nx-splash-spin { to { transform: rotate(360deg); } }
+@keyframes nx-splash-spin-rev { to { transform: rotate(-360deg); } }
+@keyframes nx-grid-drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(44px, 44px, 0); } }
+@keyframes nx-gradient-flow { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+@keyframes nx-sheen-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(120%); } }
 
 @keyframes nx-splash-breathe {
-  0%, 100% { opacity: 0.65; transform: scale(0.95); }
-  50% { opacity: 1; transform: scale(1.06); }
+  0%, 100% { opacity: 0.6; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+@keyframes nx-ripple-out {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+@keyframes nx-particle-rise {
+  0%, 100% { opacity: 0.15; transform: translate3d(0, 12px, 0) scale(0.7); }
+  50% { opacity: 0.95; transform: translate3d(6px, -18px, 0) scale(1.25); }
 }
 
 @keyframes nx-splash-float {
   0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-3px); }
-}
-
-/* === ANIMACIÓN TRANSFORMACIÓN DEL LOGO === */
-.nx-splash-logo-box {
-  animation: nx-splash-transform 3.4s cubic-bezier(0.2, 0.9, 0.3, 1) forwards !important;
-  transform-origin: center center;
+  50% { transform: translateY(-5px); }
 }
 
 @keyframes nx-splash-transform {
-  0% {
-    transform: perspective(600px) rotateX(12deg) rotateY(-10deg) scale(0.9);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.8), 0 0 14px rgba(var(--nx-accent-rgb), 0.15);
-  }
-  60% {
-    transform: perspective(600px) rotateX(-2deg) rotateY(3deg) scale(1.02);
-    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.85), 0 0 36px rgba(var(--nx-accent-rgb), 0.35);
-  }
-  100% {
-    transform: perspective(600px) rotateX(0deg) rotateY(0deg) scale(1);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75), 0 0 26px rgba(var(--nx-accent-rgb), 0.25);
-  }
+  0% { opacity: 0; transform: perspective(600px) rotateX(18deg) rotateY(-16deg) scale(0.74); }
+  70% { opacity: 1; transform: perspective(600px) rotateX(-3deg) rotateY(4deg) scale(1.04); }
+  100% { opacity: 1; transform: perspective(600px) rotateX(0deg) rotateY(0deg) scale(1); }
 }
 
-/* Trazo caligráfico que se dibuja lentamente con ritmo natural */
+@keyframes nx-title-reveal {
+  0% { opacity: 0; letter-spacing: 0.48em; transform: translateY(6px); }
+  100% { opacity: 1; letter-spacing: 0.28em; transform: translateY(0); }
+}
+
 .nx-logo-anim .nx-logo-main-path {
   stroke-dasharray: 120;
   stroke-dashoffset: 120;
-  animation: nx-draw-path 2.1s cubic-bezier(0.25, 1, 0.35, 1) 0.15s forwards;
+  animation: nx-draw-path 1.6s cubic-bezier(0.25, 1, 0.35, 1) 0.1s forwards;
 }
 
 .nx-logo-anim .nx-logo-glow-path {
@@ -245,31 +360,18 @@
   stroke-dashoffset: 120;
   opacity: 0;
   animation:
-    nx-draw-path 2.1s cubic-bezier(0.25, 1, 0.35, 1) 0.15s forwards,
-    nx-fade-glow 1.4s ease 1.1s forwards;
+    nx-draw-path 1.6s cubic-bezier(0.25, 1, 0.35, 1) 0.1s forwards,
+    nx-fade-glow 1s ease 0.8s forwards;
 }
 
 .nx-logo-anim .nx-logo-glyph {
-  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.4));
-  animation: nx-glyph-pulse 3s ease-in-out infinite alternate;
+  filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.55));
+  animation: nx-glyph-pulse 2.4s ease-in-out infinite alternate;
 }
 
-@keyframes nx-draw-path {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes nx-fade-glow {
-  0% { opacity: 0; }
-  100% { opacity: 0.65; }
-}
-
+@keyframes nx-draw-path { to { stroke-dashoffset: 0; } }
+@keyframes nx-fade-glow { 0% { opacity: 0; } 100% { opacity: 0.75; } }
 @keyframes nx-glyph-pulse {
-  0% {
-    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.35));
-  }
-  100% {
-    filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.75)) drop-shadow(0 0 22px rgba(var(--nx-accent-rgb), 0.35));
-  }
+  0% { filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.4)); }
+  100% { filter: drop-shadow(0 0 16px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 24px rgba(var(--nx-accent-rgb), 0.45)); }
 }

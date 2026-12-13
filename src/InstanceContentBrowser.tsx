@@ -432,15 +432,26 @@ export default function InstanceContentBrowser({
               <p>Busca e instala contenido para tu instancia</p>
             </div>
 
-            <div className="sk-target-inst-pill">
+            <button
+              type="button"
+              className="sk-target-inst-pill sk-target-inst-pill-btn"
+              onClick={onBack}
+              title={`Volver a ${instance.name}`}
+            >
               <div
                 className="sk-target-inst-avatar"
                 style={{ background: preset.bg, color: preset.fg }}
               >
-                {customIcon ? <img src={customIcon} alt={instance.name} /> : <span>{preset.short}</span>}
+                {customIcon ? (
+                  <img src={customIcon} alt={instance.name} />
+                ) : preset.svgDataUrl ? (
+                  <img src={preset.svgDataUrl} alt={instance.name} />
+                ) : (
+                  <span>{preset.short}</span>
+                )}
               </div>
               <span>{instance.name}</span>
-            </div>
+            </button>
           </header>
 
           <label className="sk-content-search">

@@ -87,11 +87,19 @@ export function loadAccountsState(): AccountsState {
 }
 
 export function saveAccountsState(state: AccountsState): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    try {
+      localStorage.removeItem("noxen-mc-iso-cache-v1");
+      localStorage.removeItem("noxen-official-textures-v2");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+  }
   const active =
     state.accounts.find(a => a.id === state.activeAccountId) ?? state.accounts[0];
   if (active) {
-    localStorage.setItem("noxen-username", active.username);
+    try { localStorage.setItem("noxen-username", active.username); } catch {}
   }
   window.dispatchEvent(new CustomEvent("noxen-accounts-updated"));
 }

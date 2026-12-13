@@ -1,6 +1,5 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
 import {
   CheckCircle2, Copy, FolderOpen, Gamepad2,
   HardDrive, MemoryStick, Monitor, Save, ShieldCheck
@@ -135,7 +134,7 @@ export default function SettingsPage({ username }: { username: string }) {
 
   const openDirectory = async () => {
     try {
-      await openPath(directory);
+      await invoke("open_folder_in_explorer", { path: directory });
     } catch (err) {
       setError(String(err));
     }

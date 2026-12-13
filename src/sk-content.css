@@ -840,3 +840,6 @@
   color: #f16436;
   border: 1px solid rgba(241, 100, 54, 0.3);
 }
+
+.sk-target-inst-pill-btn { cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease, transform 0.14s ease; }
+.sk-target-inst-pill-btn:hover { border-color: var(--nx-accent-border); background: rgba(var(--nx-accent-rgb), 0.12); transform: translateY(-1px); }

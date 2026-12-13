@@ -558,6 +558,12 @@ function App() {
                       alt={item.name}
                       style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     />
+                  ) : preset.svgDataUrl ? (
+                    <img
+                      src={preset.svgDataUrl}
+                      alt={item.name}
+                      style={{ width: "78%", height: "78%", objectFit: "contain", imageRendering: "pixelated" }}
+                    />
                   ) : (
                     item.name.trim().charAt(0).toUpperCase() || preset.short
                   )}

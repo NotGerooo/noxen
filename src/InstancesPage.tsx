@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openPath } from "@tauri-apps/plugin-opener";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -13,6 +12,7 @@ import {
   Clock,
   Copy,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   EyeOff,
@@ -44,7 +44,8 @@ import {
   Upload,
   X
 } from "lucide-react";
-import CreateInstanceModal from "./CreateInstanceModal";
+import ConfirmModal from "./ConfirmModal";
+import CreateInstanceModal, { type ImportedInstanceResult } from "./CreateInstanceModal";
 import SkSelect from "./SkSelect";
 import IconPickerModal from "./IconPickerModal";
 import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
@@ -341,6 +342,13 @@ export default function InstancesPage({
   const [view, setView] = useState<ViewMode>("grid");
   const [sort, setSort] = useState<SortMode>("lastPlayed");
   const [showForm, setShowForm] = useState(false);
+  const [createModalMode, setCreateModalMode] = useState<"create" | "import">("create");
+  const [exportModalInst, setExportModalInst] = useState<InstanceItem | null>(null);
+  const [exportName, setExportName] = useState("");
+  const [exportIncludeSaves, setExportIncludeSaves] = useState(true);
+  const [exportIncludeShots, setExportIncludeShots] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [confirmDeleteInst, setConfirmDeleteInst] = useState<InstanceItem | null>(null);
 
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(
     requestedInstanceId ?? null
@@ -354,6 +362,8 @@ export default function InstancesPage({
   const [draggedTab, setDraggedTab] = useState<InstanceTabId | null>(null);
   const [dragOverTab, setDragOverTab] = useState<InstanceTabId | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [editingHeroName, setEditingHeroName] = useState(false);
+  const [heroNameDraft, setHeroNameDraft] = useState("");
 
   const [browsingStore, setBrowsingStore] = useState(false);
   const [contentSearch, setContentSearch] = useState("");
@@ -418,6 +428,7 @@ export default function InstancesPage({
 
   useEffect(() => {
     if (requestedCreateNonce) {
+      setCreateModalMode("create");
       setShowForm(true);
     }
   }, [requestedCreateNonce]);
@@ -438,21 +449,31 @@ export default function InstancesPage({
     return () => window.removeEventListener("noxen-content-updated", syncContent);
   }, []);
 
-  useEffect(() => {
-    if (bootCache.instances) return;
-    let active = true;
-    invoke<InstanceItem[]>("load_instances")
-      .then(data => {
-        if (!active) return;
-        setInstances(data);
-        setLoaded(true);
-      })
-      .catch(err => {
-        if (active) setError(`No se pudieron cargar las instancias: ${String(err)}`);
+  const refreshLibraryFromDisk = async (silent = true) => {
+    try {
+      const [data, diskIcons] = await Promise.all([
+        invoke<InstanceItem[]>("load_instances"),
+        invoke<Record<string, string>>("get_instance_folder_icons").catch(() => ({} as Record<string, string>))
+      ]);
+      const currentIcons = loadCustomIcons();
+      Object.entries(diskIcons).forEach(([id, url]) => {
+        if (url && !currentIcons[id]) {
+          saveInstanceCustomIcon(id, url);
+        }
       });
-    return () => {
-      active = false;
-    };
+      setInstances(data);
+      setLoaded(true);
+      if (!silent) onToast?.(`Biblioteca actualizada (${data.length} instancias)`);
+    } catch (err) {
+      if (!silent) setError(`No se pudieron cargar las instancias: ${String(err)}`);
+    }
+  };
+
+  useEffect(() => {
+    void refreshLibraryFromDisk(true);
+    const onFocus = () => { void refreshLibraryFromDisk(true); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   useEffect(() => {
@@ -479,6 +500,36 @@ export default function InstancesPage({
       setError(`No se pudieron guardar los cambios: ${String(err)}`)
     );
   }, [instances, loaded]);
+
+  const commitHeroRename = async () => {
+    if (!activeInstance) {
+      setEditingHeroName(false);
+      return;
+    }
+    const clean = heroNameDraft.trim();
+    setEditingHeroName(false);
+    if (!clean || clean === activeInstance.name) return;
+    if (instances.some(i => i.id !== activeInstance.id && i.name.toLowerCase() === clean.toLowerCase())) {
+      onToast?.("Ya existe una instancia con ese nombre");
+      return;
+    }
+    try {
+      const renamed = await invoke<InstanceItem>("rename_instance_directory", {
+        instanceId: activeInstance.id,
+        newName: clean
+      });
+      const finalInst: InstanceItem = { ...activeInstance, name: renamed.name, folder_name: renamed.folder_name };
+      setInstances(prev => prev.map(i => (i.id === finalInst.id ? finalInst : i)));
+      onSelect(finalInst.name, finalInst.version, finalInst.loader);
+      void invoke("sync_instance_folder_meta", {
+        instanceId: finalInst.id,
+        customIconDataUrl: customIcons[finalInst.id] ?? null
+      }).catch(() => {});
+      onToast?.(`Instancia y carpeta renombradas a "${finalInst.name}"`);
+    } catch (err) {
+      onToast?.(String(err));
+    }
+  };
 
   const activeInstance = useMemo(
     () => instances.find(item => item.id === activeInstanceId) ?? null,
@@ -1236,7 +1287,7 @@ export default function InstancesPage({
     return result;
   }, [instances, query, sort]);
 
-  const handleCreateInstance = (payload: {
+  const handleCreateInstance = async (payload: {
     name: string;
     version: string;
     loader: string;
@@ -1249,7 +1300,7 @@ export default function InstancesPage({
       return;
     }
 
-    const newInstance: InstanceItem = {
+    const baseInstance: InstanceItem = {
       id: crypto.randomUUID(),
       name: payload.name,
       version: payload.version,
@@ -1258,10 +1309,16 @@ export default function InstancesPage({
       icon_preset: payload.iconPreset
     };
 
+    let newInstance = baseInstance;
+    try {
+      newInstance = await invoke<InstanceItem>("ensure_instance_directory", { instance: baseInstance });
+    } catch {}
+
     if (payload.customIconDataUrl) {
       saveInstanceCustomIcon(newInstance.id, payload.customIconDataUrl);
     }
 
+    void invoke("sync_instance_folder_meta", { instanceId: newInstance.id, customIconDataUrl: payload.customIconDataUrl }).catch(() => {});
     setInstances(current => [...current, newInstance]);
     onSelect(newInstance.name, newInstance.version, newInstance.loader);
     setActiveInstanceId(newInstance.id);
@@ -1275,16 +1332,91 @@ export default function InstancesPage({
     }
   };
 
+  const handleImportedInstance = (res: ImportedInstanceResult, launchAfter: boolean) => {
+    const inst = res.instance;
+    if (res.custom_icon_data_url) {
+      saveInstanceCustomIcon(inst.id, res.custom_icon_data_url);
+    }
+    if (Array.isArray(res.content_metadata) && res.content_metadata.length > 0) {
+      setInstalledByInstance(prev => ({ ...prev, [inst.id]: res.content_metadata as unknown as InstalledContentItem[] }));
+    } else if (res.installed_files.length > 0) {
+      const items: InstalledContentItem[] = res.installed_files.map((fname, idx) => ({
+        id: `${inst.id}-${idx}-${fname}`,
+        name: fname.replace(/\.jar$/i, ""),
+        author: "Local",
+        versionLabel: inst.version,
+        fileName: fname,
+        enabled: true,
+        type: "mod",
+        iconUrl: null
+      }));
+      setInstalledByInstance(prev => ({ ...prev, [inst.id]: items }));
+    }
+    if (res.modpack_meta) {
+      setModpackMetaMap(prev => {
+        const next = { ...prev, [inst.id]: res.modpack_meta as unknown as InstanceModpackMeta };
+        saveModpackMetaMap(next);
+        return next;
+      });
+    }
+    setInstances(current => [...current, inst]);
+    onSelect(inst.name, inst.version, inst.loader);
+    setActiveInstanceId(inst.id);
+    setInstanceTab(tabPrefs.favorite);
+    setBrowsingStore(false);
+    if (launchAfter) onPlayInstance?.(inst);
+  };
+
+  const runExportNoxen = async () => {
+    if (!exportModalInst || exporting) return;
+    setExporting(true);
+    try {
+      const outPath = await invoke<string | null>("pick_export_noxen_path", {
+        defaultName: exportModalInst.name
+      });
+      if (!outPath) {
+        setExporting(false);
+        return;
+      }
+      const msg = await invoke<string>("export_instance_noxen", {
+        instanceId: exportModalInst.id,
+        outputPath: outPath,
+        exportName: exportName.trim() || exportModalInst.name,
+        iconPreset: exportModalInst.icon_preset ?? null,
+        includeSaves: exportIncludeSaves,
+        includeScreenshots: exportIncludeShots,
+        customIconDataUrl: customIcons[exportModalInst.id] ?? null,
+        contentMetadata: installedByInstance[exportModalInst.id] ?? [],
+        modpackMeta: modpackMetaMap[exportModalInst.id] ?? null
+      });
+      setExportModalInst(null);
+      onToast?.(msg);
+    } catch (err) {
+      onToast?.(`Error al exportar: ${String(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const deleteInstance = (instance: InstanceItem) => {
     if (instances.length === 1) {
       onToast?.("Debes conservar al menos una instancia");
       return;
     }
-    if (!window.confirm(`¿Eliminar "${instance.name}" de tu biblioteca?`)) return;
+    setConfirmDeleteInst(instance);
+  };
+
+  const confirmDeleteNow = () => {
+    const instance = confirmDeleteInst;
+    setConfirmDeleteInst(null);
+    if (!instance) return;
+    if (instance.id !== "default") {
+      void invoke("delete_instance_directory", { instanceId: instance.id }).catch(() => {});
+    }
     const updated = instances.filter(item => item.id !== instance.id);
     setInstances(updated);
     if (activeInstanceId === instance.id) setActiveInstanceId(null);
-    if (selectedName === instance.name) {
+    if (selectedName === instance.name && updated[0]) {
       onSelect(updated[0].name, updated[0].version, updated[0].loader);
     }
     onToast?.(`Instancia "${instance.name}" eliminada`);
@@ -1305,18 +1437,23 @@ export default function InstancesPage({
 
   const openInstanceFolder = async (inst: InstanceItem) => {
     try {
-      const gameDir = await invoke<string>("get_game_directory");
-      const target = inst.id === "default" ? gameDir : `${gameDir}\\instances\\${inst.id}`;
-      await openPath(target).catch(() => openPath(gameDir));
+      await invoke("open_instance_folder_in_explorer", { instanceId: inst.id, subpath: null });
     } catch (err) {
       onToast?.(String(err));
     }
   };
 
-  const duplicateInstance = (inst: InstanceItem) => {
+  const duplicateInstance = async (inst: InstanceItem) => {
     const newId = crypto.randomUUID();
     const copyName = `${inst.name} (Copia)`;
-    const cloned: InstanceItem = { ...inst, id: newId, name: copyName };
+    let cloned: InstanceItem = { ...inst, id: newId, name: copyName };
+    try {
+      cloned = await invoke<InstanceItem>("duplicate_instance_directory", {
+        sourceId: inst.id,
+        newId,
+        newName: copyName
+      });
+    } catch {}
     const customImg = customIcons[inst.id];
     if (customImg) saveInstanceCustomIcon(newId, customImg);
 
@@ -1500,7 +1637,7 @@ export default function InstancesPage({
     const preset = getPresetMeta(inst.icon_preset);
     return (
       <div className={className} style={{ background: preset.bg, color: preset.fg }}>
-        {customImg ? <img src={customImg} alt={inst.name} /> : <span>{preset.short}</span>}
+        {customImg ? <img src={customImg} alt={inst.name} /> : preset.svgDataUrl ? <img src={preset.svgDataUrl} alt={inst.name} /> : <span>{preset.short}</span>}
       </div>
     );
   };
@@ -1590,11 +1727,7 @@ export default function InstancesPage({
                 onClick={() => setIconPickerForInstance(activeInstance)}
                 title="Clic para cambiar icono o subir imagen"
               >
-                {customImg ? (
-                  <img src={customImg} alt={activeInstance.name} />
-                ) : (
-                  <span>{presetMeta.short}</span>
-                )}
+                {customImg ? <img src={customImg} alt={activeInstance.name} /> : presetMeta.svgDataUrl ? <img src={presetMeta.svgDataUrl} alt={activeInstance.name} /> : <span>{presetMeta.short}</span>}
               </button>
               <div>
                 <div className="sk-inst-badges">
@@ -1612,7 +1745,37 @@ export default function InstancesPage({
                     <span>MC {activeInstance.version}</span>
                   </span>
                 </div>
-                <h1 className="sk-inst-hero-title">{activeInstance.name}</h1>
+                {editingHeroName ? (
+                  <input
+                    className="sk-inst-hero-title-input"
+                    value={heroNameDraft}
+                    maxLength={35}
+                    autoFocus
+                    onFocus={e => e.currentTarget.select()}
+                    onChange={e => setHeroNameDraft(e.target.value)}
+                    onBlur={() => void commitHeroRename()}
+                    onKeyDown={e => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void commitHeroRename();
+                      } else if (e.key === "Escape") {
+                        setEditingHeroName(false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <h1
+                    className="sk-inst-hero-title sk-inst-hero-title-editable"
+                    title="Clic para renombrar instancia y su carpeta"
+                    onClick={() => {
+                      setHeroNameDraft(activeInstance.name);
+                      setEditingHeroName(true);
+                    }}
+                  >
+                    <span>{activeInstance.name}</span>
+                    <Edit3 size={15} className="sk-hero-edit-hint" />
+                  </h1>
+                )}
               </div>
             </div>
 
@@ -1712,7 +1875,8 @@ export default function InstancesPage({
                     className="sk-popover-item"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      onToast?.(`Perfil "${activeInstance.name}" listo para exportar`);
+                      setExportName(activeInstance.name);
+                      setExportModalInst(activeInstance);
                     }}
                   >
                     <Upload size={15} /> Exportar
@@ -2467,6 +2631,7 @@ export default function InstancesPage({
             initialCustomIcon={customIcons[iconPickerForInstance.id] ?? null}
             onSave={(newPreset, newCustom) => {
               saveInstanceCustomIcon(iconPickerForInstance.id, newCustom);
+              void invoke("sync_instance_folder_meta", { instanceId: iconPickerForInstance.id, customIconDataUrl: newCustom }).catch(() => {});
               setInstances(prev =>
                 prev.map(i =>
                   i.id === iconPickerForInstance.id ? { ...i, icon_preset: newPreset } : i
@@ -2480,18 +2645,115 @@ export default function InstancesPage({
 
         {settingsModalInstance && (
           <InstanceSettingsModal
+            allInstances={instances}
             instance={settingsModalInstance}
             versions={versions}
-            onSave={updated => {
-              setInstances(prev => prev.map(i => (i.id === updated.id ? updated : i)));
-              onSelect(updated.name, updated.version, updated.loader);
+            onSave={async updated => {
+              let finalInst = updated;
+              const prevInst = instances.find(i => i.id === updated.id);
+              if (prevInst && (prevInst.name !== updated.name || !prevInst.folder_name)) {
+                try {
+                  const renamed = await invoke<InstanceItem>("rename_instance_directory", {
+                    instanceId: updated.id,
+                    newName: updated.name
+                  });
+                  finalInst = { ...updated, name: renamed.name, folder_name: renamed.folder_name };
+                } catch (err) {
+                  onToast?.(String(err));
+                }
+              }
+              setInstances(prev => prev.map(i => (i.id === finalInst.id ? finalInst : i)));
+              void invoke("sync_instance_folder_meta", { instanceId: finalInst.id, customIconDataUrl: customIcons[finalInst.id] ?? null }).catch(() => {});
+              onSelect(finalInst.name, finalInst.version, finalInst.loader);
             }}
             onRepair={repairInstance}
             onDelete={deleteInstance}
+            onExport={inst => { setExportName(inst.name); setExportModalInst(inst); }}
             onClose={() => setSettingsModalInstance(null)}
             onToast={onToast}
           />
         )}
+      <ConfirmModal
+        open={!!confirmDeleteInst}
+        title="Eliminar instancia"
+        message={`¿Eliminar "${confirmDeleteInst?.name ?? ""}" y todos sus archivos de tu biblioteca? Esta acción no se puede deshacer.`}
+        confirmLabel="Eliminar instancia"
+        onCancel={() => setConfirmDeleteInst(null)}
+        onConfirm={confirmDeleteNow}
+      />
+
+      {exportModalInst && (
+        <div className="sk-modal-backdrop" onClick={() => !exporting && setExportModalInst(null)}>
+          <div className="sk-new-inst-modal sk-new-inst-min" onClick={e => e.stopPropagation()}>
+            <div className="sk-new-inst-head">
+              <h2>Exportar "{exportModalInst.name}" (.noxen)</h2>
+              <button type="button" className="sk-modal-close" disabled={exporting} onClick={() => setExportModalInst(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sk-create-identity-grid" style={{ alignItems: "center" }}>
+              <div
+                className="sk-min-avatar"
+                style={{ width: 58, height: 58, borderRadius: 13, background: getPresetMeta(exportModalInst.icon_preset).bg, color: getPresetMeta(exportModalInst.icon_preset).fg }}
+              >
+                {customIcons[exportModalInst.id] ? (
+                  <img src={customIcons[exportModalInst.id]} alt={exportModalInst.name} />
+                ) : getPresetMeta(exportModalInst.icon_preset).svgDataUrl ? (
+                  <img src={getPresetMeta(exportModalInst.icon_preset).svgDataUrl} alt={exportModalInst.name} />
+                ) : (
+                  <span>{getPresetMeta(exportModalInst.icon_preset).short}</span>
+                )}
+              </div>
+              <div className="sk-field-group" style={{ marginBottom: 0, flex: 1 }}>
+                <div className="sk-field-label-row">
+                  <span>Nombre en el paquete (.noxen)</span>
+                  <span style={{ color: "var(--nx-text-dim)", fontWeight: 500 }}>{exportModalInst.loader} {exportModalInst.version}</span>
+                </div>
+                <input
+                  className="sk-input"
+                  style={{ height: 40 }}
+                  maxLength={35}
+                  value={exportName}
+                  onChange={e => setExportName(e.target.value)}
+                  placeholder={exportModalInst.name}
+                />
+              </div>
+            </div>
+            <div className="sk-group-card">
+              <div className="sk-setting-row">
+                <div className="sk-setting-copy">
+                  <strong>Incluir mundos (saves)</strong>
+                  <span>Exporta tus partidas guardadas dentro del paquete</span>
+                </div>
+                <button type="button" className={`sk-switch ${exportIncludeSaves ? "on" : ""}`} onClick={() => setExportIncludeSaves(v => !v)}>
+                  <span className="sk-switch-thumb" />
+                </button>
+              </div>
+              <div className="sk-setting-row">
+                <div className="sk-setting-copy">
+                  <strong>Incluir capturas de pantalla</strong>
+                  <span>Añade la carpeta screenshots al archivo .noxen</span>
+                </div>
+                <button type="button" className={`sk-switch ${exportIncludeShots ? "on" : ""}`} onClick={() => setExportIncludeShots(v => !v)}>
+                  <span className="sk-switch-thumb" />
+                </button>
+              </div>
+            </div>
+            <div className="sk-new-inst-foot">
+              <span style={{ fontSize: 11.5, color: "var(--nx-text-dim)" }}>Formato oficial NOXEN</span>
+              <div className="sk-inline-controls">
+                <button type="button" className="sk-cancel-btn" style={{ height: 36 }} disabled={exporting} onClick={() => setExportModalInst(null)}>
+                  Cancelar
+                </button>
+                <button type="button" className="sk-save-btn" style={{ height: 36, display: "inline-flex", alignItems: "center", gap: 6 }} disabled={exporting} onClick={() => void runExportNoxen()}>
+                  {exporting ? <LoaderCircle size={14} className="mods-spinner" /> : <Upload size={14} />}
+                  <span>{exporting ? "Empaquetando..." : "Exportar .noxen"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       </div>
     );
   }
@@ -2507,8 +2769,17 @@ export default function InstancesPage({
         <div className="sk-lib-header-actions">
           <button
             type="button"
+            className="sk-icon-square"
+            style={{ width: 38, height: 38 }}
+            onClick={() => void refreshLibraryFromDisk(false)}
+            title="Detectar carpetas nuevas en .minecraft/instances"
+          >
+            <RefreshCw size={15} />
+          </button>
+          <button
+            type="button"
             className="sk-lib-import-btn"
-            onClick={() => onToast?.("Importación de modpacks (.mrpack / .zip) próximamente")}
+            onClick={() => { setCreateModalMode("import"); setShowForm(true); }}
           >
             <Download size={14} /> Importar
           </button>
@@ -2516,7 +2787,7 @@ export default function InstancesPage({
             type="button"
             className="sk-add-btn"
             style={{ height: 38, padding: "0 16px" }}
-            onClick={() => setShowForm(true)}
+            onClick={() => { setCreateModalMode("create"); setShowForm(true); }}
           >
             <Plus size={15} /> Nueva instancia
           </button>
@@ -2657,24 +2928,124 @@ export default function InstancesPage({
           versionsLoading={versionsLoading}
           defaultLoader={loadUiSettings().defaultLoader || "Vanilla"}
           initialShowSnapshots={loadUiSettings().showSnapshots}
+          initialMode={createModalMode}
           onCreate={handleCreateInstance}
+          onImported={handleImportedInstance}
+          onToast={onToast}
           onClose={() => setShowForm(false)}
         />
       )}
 
       {settingsModalInstance && (
         <InstanceSettingsModal
+            allInstances={instances}
           instance={settingsModalInstance}
           versions={versions}
-          onSave={updated => {
-            setInstances(prev => prev.map(i => (i.id === updated.id ? updated : i)));
-            onSelect(updated.name, updated.version, updated.loader);
-          }}
-          onRepair={repairInstance}
-          onDelete={deleteInstance}
+          onSave={async updated => {
+              let finalInst = updated;
+              const prevInst = instances.find(i => i.id === updated.id);
+              if (prevInst && (prevInst.name !== updated.name || !prevInst.folder_name)) {
+                try {
+                  const renamed = await invoke<InstanceItem>("rename_instance_directory", {
+                    instanceId: updated.id,
+                    newName: updated.name
+                  });
+                  finalInst = { ...updated, name: renamed.name, folder_name: renamed.folder_name };
+                } catch (err) {
+                  onToast?.(String(err));
+                }
+              }
+              setInstances(prev => prev.map(i => (i.id === finalInst.id ? finalInst : i)));
+              void invoke("sync_instance_folder_meta", { instanceId: finalInst.id, customIconDataUrl: customIcons[finalInst.id] ?? null }).catch(() => {});
+              onSelect(finalInst.name, finalInst.version, finalInst.loader);
+            }}
+            onRepair={repairInstance}
+            onDelete={deleteInstance}
+            onExport={inst => { setExportName(inst.name); setExportModalInst(inst); }}
           onClose={() => setSettingsModalInstance(null)}
           onToast={onToast}
         />
+      )}
+      <ConfirmModal
+        open={!!confirmDeleteInst}
+        title="Eliminar instancia"
+        message={`¿Eliminar "${confirmDeleteInst?.name ?? ""}" y todos sus archivos de tu biblioteca? Esta acción no se puede deshacer.`}
+        confirmLabel="Eliminar instancia"
+        onCancel={() => setConfirmDeleteInst(null)}
+        onConfirm={confirmDeleteNow}
+      />
+
+      {exportModalInst && (
+        <div className="sk-modal-backdrop" onClick={() => !exporting && setExportModalInst(null)}>
+          <div className="sk-new-inst-modal sk-new-inst-min" onClick={e => e.stopPropagation()}>
+            <div className="sk-new-inst-head">
+              <h2>Exportar "{exportModalInst.name}" (.noxen)</h2>
+              <button type="button" className="sk-modal-close" disabled={exporting} onClick={() => setExportModalInst(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sk-create-identity-grid" style={{ alignItems: "center" }}>
+              <div
+                className="sk-min-avatar"
+                style={{ width: 58, height: 58, borderRadius: 13, background: getPresetMeta(exportModalInst.icon_preset).bg, color: getPresetMeta(exportModalInst.icon_preset).fg }}
+              >
+                {customIcons[exportModalInst.id] ? (
+                  <img src={customIcons[exportModalInst.id]} alt={exportModalInst.name} />
+                ) : getPresetMeta(exportModalInst.icon_preset).svgDataUrl ? (
+                  <img src={getPresetMeta(exportModalInst.icon_preset).svgDataUrl} alt={exportModalInst.name} />
+                ) : (
+                  <span>{getPresetMeta(exportModalInst.icon_preset).short}</span>
+                )}
+              </div>
+              <div className="sk-field-group" style={{ marginBottom: 0, flex: 1 }}>
+                <div className="sk-field-label-row">
+                  <span>Nombre en el paquete (.noxen)</span>
+                  <span style={{ color: "var(--nx-text-dim)", fontWeight: 500 }}>{exportModalInst.loader} {exportModalInst.version}</span>
+                </div>
+                <input
+                  className="sk-input"
+                  style={{ height: 40 }}
+                  maxLength={35}
+                  value={exportName}
+                  onChange={e => setExportName(e.target.value)}
+                  placeholder={exportModalInst.name}
+                />
+              </div>
+            </div>
+            <div className="sk-group-card">
+              <div className="sk-setting-row">
+                <div className="sk-setting-copy">
+                  <strong>Incluir mundos (saves)</strong>
+                  <span>Exporta tus partidas guardadas dentro del paquete</span>
+                </div>
+                <button type="button" className={`sk-switch ${exportIncludeSaves ? "on" : ""}`} onClick={() => setExportIncludeSaves(v => !v)}>
+                  <span className="sk-switch-thumb" />
+                </button>
+              </div>
+              <div className="sk-setting-row">
+                <div className="sk-setting-copy">
+                  <strong>Incluir capturas de pantalla</strong>
+                  <span>Añade la carpeta screenshots al archivo .noxen</span>
+                </div>
+                <button type="button" className={`sk-switch ${exportIncludeShots ? "on" : ""}`} onClick={() => setExportIncludeShots(v => !v)}>
+                  <span className="sk-switch-thumb" />
+                </button>
+              </div>
+            </div>
+            <div className="sk-new-inst-foot">
+              <span style={{ fontSize: 11.5, color: "var(--nx-text-dim)" }}>Formato oficial NOXEN</span>
+              <div className="sk-inline-controls">
+                <button type="button" className="sk-cancel-btn" style={{ height: 36 }} disabled={exporting} onClick={() => setExportModalInst(null)}>
+                  Cancelar
+                </button>
+                <button type="button" className="sk-save-btn" style={{ height: 36, display: "inline-flex", alignItems: "center", gap: 6 }} disabled={exporting} onClick={() => void runExportNoxen()}>
+                  {exporting ? <LoaderCircle size={14} className="mods-spinner" /> : <Upload size={14} />}
+                  <span>{exporting ? "Empaquetando..." : "Exportar .noxen"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
