@@ -211,3 +211,65 @@
   0%, 100% { transform: translateY(0px); }
   50% { transform: translateY(-3px); }
 }
+
+/* === ANIMACIÓN TRANSFORMACIÓN DEL LOGO === */
+.nx-splash-logo-box {
+  animation: nx-splash-transform 3.4s cubic-bezier(0.2, 0.9, 0.3, 1) forwards !important;
+  transform-origin: center center;
+}
+
+@keyframes nx-splash-transform {
+  0% {
+    transform: perspective(600px) rotateX(12deg) rotateY(-10deg) scale(0.9);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.8), 0 0 14px rgba(var(--nx-accent-rgb), 0.15);
+  }
+  60% {
+    transform: perspective(600px) rotateX(-2deg) rotateY(3deg) scale(1.02);
+    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.85), 0 0 36px rgba(var(--nx-accent-rgb), 0.35);
+  }
+  100% {
+    transform: perspective(600px) rotateX(0deg) rotateY(0deg) scale(1);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75), 0 0 26px rgba(var(--nx-accent-rgb), 0.25);
+  }
+}
+
+/* Trazo caligráfico que se dibuja lentamente con ritmo natural */
+.nx-logo-anim .nx-logo-main-path {
+  stroke-dasharray: 120;
+  stroke-dashoffset: 120;
+  animation: nx-draw-path 2.1s cubic-bezier(0.25, 1, 0.35, 1) 0.15s forwards;
+}
+
+.nx-logo-anim .nx-logo-glow-path {
+  stroke-dasharray: 120;
+  stroke-dashoffset: 120;
+  opacity: 0;
+  animation:
+    nx-draw-path 2.1s cubic-bezier(0.25, 1, 0.35, 1) 0.15s forwards,
+    nx-fade-glow 1.4s ease 1.1s forwards;
+}
+
+.nx-logo-anim .nx-logo-glyph {
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.4));
+  animation: nx-glyph-pulse 3s ease-in-out infinite alternate;
+}
+
+@keyframes nx-draw-path {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes nx-fade-glow {
+  0% { opacity: 0; }
+  100% { opacity: 0.65; }
+}
+
+@keyframes nx-glyph-pulse {
+  0% {
+    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.35));
+  }
+  100% {
+    filter: drop-shadow(0 0 14px rgba(255, 255, 255, 0.75)) drop-shadow(0 0 22px rgba(var(--nx-accent-rgb), 0.35));
+  }
+}

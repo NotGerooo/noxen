@@ -14,7 +14,6 @@ export interface UiSettings {
   cosmicIntensity: number;
   language: string;
   updateChannel: "stable" | "beta";
-  startMaximized: boolean;
   launchBehavior: "minimize" | "hide" | "keep";
   showSnapshots: boolean;
   concurrentDownloads: number;
@@ -26,6 +25,7 @@ export interface UiSettings {
   defaultWidth: number;
   defaultHeight: number;
   startFullscreen: boolean;
+  startMaximized: boolean;
   defaultLoader: string;
   preLaunchHook: string;
   postExitHook: string;
@@ -73,7 +73,6 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   cosmicIntensity: 120,
   language: "es",
   updateChannel: "beta",
-  startMaximized: true,
   launchBehavior: "minimize",
   showSnapshots: false,
   concurrentDownloads: 8,
@@ -85,6 +84,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   defaultWidth: 1280,
   defaultHeight: 720,
   startFullscreen: false,
+  startMaximized: true,
   defaultLoader: "Fabric",
   preLaunchHook: "",
   postExitHook: "",
@@ -142,13 +142,18 @@ export function applyAppearanceToDom(ui: UiSettings): void {
   const effective = resolveEffectiveTheme(ui.theme);
   const root = document.documentElement;
   root.dataset.skTheme = effective;
-  root.dataset.theme = effective === "dark" ? "graphite" : "pure-black";
+  root.dataset.theme = effective === "dark" ? "graphite" : effective === "light" ? "light" : "pure-black";
   root.dataset.cosmic = ui.cosmicBg ? "on" : "off";
   root.dataset.cosmicPreset = ui.cosmicPreset || "nebula";
   root.dataset.layout = ui.layoutMode;
 
-  const intensity = Math.max(0.15, Math.min(1, (ui.cosmicIntensity ?? 85) / 100));
-  root.style.setProperty("--nx-cosmic-alpha", String(intensity));
+  const rawCosmic = Math.max(20, Math.min(180, ui.cosmicIntensity ?? 120));
+  const cosmicAlpha = Math.min(1, rawCosmic / 95);
+  const cosmicBright = 0.65 + (rawCosmic / 100) * 0.68;
+  const cosmicSat = 0.95 + (rawCosmic / 100) * 0.35;
+  root.style.setProperty("--nx-cosmic-alpha", cosmicAlpha.toFixed(2));
+  root.style.setProperty("--nx-cosmic-bright", cosmicBright.toFixed(2));
+  root.style.setProperty("--nx-cosmic-sat", cosmicSat.toFixed(2));
 
   const strength = Math.max(0.6, Math.min(1.6, (ui.accentStrength ?? 120) / 100));
   const { r, g, b } = hexToRgb(ui.accentColor);
@@ -167,7 +172,14 @@ export function applyAppearanceToDom(ui: UiSettings): void {
   const widgetAlpha = Number(((100 - transparency) / 100).toFixed(2));
   const cardAlpha = Number(Math.min(0.96, widgetAlpha + 0.05).toFixed(2));
 
-  root.style.setProperty("--nx-widget-alpha", String(widgetAlpha));
-  root.style.setProperty("--nx-widget-bg", `rgba(9, 10, 15, ${widgetAlpha})`);
-  root.style.setProperty("--nx-widget-card-bg", `rgba(18, 20, 30, ${cardAlpha})`);
+  if (effective === "light") {
+    root.style.setProperty("--nx-widget-bg", `rgba(255, 255, 255, ${widgetAlpha})`);
+    root.style.setProperty("--nx-widget-card-bg", `rgba(241, 245, 249, ${cardAlpha})`);
+  } else if (effective === "dark") {
+    root.style.setProperty("--nx-widget-bg", `rgba(24, 28, 38, ${widgetAlpha})`);
+    root.style.setProperty("--nx-widget-card-bg", `rgba(32, 38, 50, ${cardAlpha})`);
+  } else {
+    root.style.setProperty("--nx-widget-bg", `rgba(5, 6, 10, ${widgetAlpha})`);
+    root.style.setProperty("--nx-widget-card-bg", `rgba(14, 16, 24, ${cardAlpha})`);
+  }
 }

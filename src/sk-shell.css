@@ -1320,3 +1320,48 @@ html[data-cosmic-preset="accent"] .sk-app::before {
   border: 5px solid transparent;
   border-right-color: #181a24;
 }
+
+/* === TEMA GLOBAL (LIGHT / DARK / OLED) === */
+html[data-skTheme="light"] {
+  --nx-bg: #e2e8f0;
+  --nx-surface: #cbd5e1;
+  --nx-panel: #ffffff;
+  --nx-card: #f8fafc;
+  --nx-card-hover: #f1f5f9;
+  --nx-border: rgba(0, 0, 0, 0.08);
+  --nx-border-strong: rgba(0, 0, 0, 0.18);
+  --nx-text: #0f172a;
+  --nx-text-muted: #475569;
+  --nx-text-dim: #64748b;
+}
+
+html[data-skTheme="dark"] {
+  --nx-bg: #12141a;
+  --nx-surface: #191c24;
+  --nx-panel: #202430;
+  --nx-card: #272c38;
+  --nx-card-hover: #313746;
+  --nx-border: rgba(255, 255, 255, 0.08);
+  --nx-border-strong: rgba(255, 255, 255, 0.18);
+  --nx-text: #f3f4f8;
+  --nx-text-muted: #94a3b8;
+  --nx-text-dim: #64748b;
+}
+
+html[data-skTheme="oled"] {
+  --nx-bg: #000000;
+  --nx-surface: #05060a;
+  --nx-panel: #0a0b11;
+  --nx-card: #11131c;
+  --nx-card-hover: #181c28;
+  --nx-border: rgba(255, 255, 255, 0.075);
+  --nx-border-strong: rgba(255, 255, 255, 0.16);
+  --nx-text: #f3f4f8;
+  --nx-text-muted: #9096a8;
+  --nx-text-dim: #606678;
+}
+
+.sk-app {
+  background: var(--nx-bg) !important;
+  color: var(--nx-text) !important;
+}

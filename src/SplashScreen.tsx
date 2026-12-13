@@ -1,3 +1,4 @@
+import NoxenLogo from "./NoxenLogo";
 type Props = {
   progress: number;
   status: string;
@@ -17,21 +18,8 @@ export default function SplashScreen({ progress, status, exiting }: Props) {
         <div className="nx-splash-logo-stage" data-tauri-drag-region>
           <div className="nx-splash-aura" />
           <div className="nx-splash-orbit" />
-          <div className="nx-splash-logo-box">
-            <svg
-              width="32"
-              height="32"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 2 20 6.5v11L12 22 4 17.5v-11L12 2z" />
-              <path d="M12 22V12M20 6.5l-8 5.5-8-5.5" />
-            </svg>
+          <div className="nx-splash-logo-box" style={{ background: "#040508", border: "1.5px solid rgba(255,255,255,0.16)" }}>
+            <NoxenLogo size={52} variant="mark" animated={true} />
           </div>
         </div>
 

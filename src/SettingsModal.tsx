@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import NoxenLogo from "./NoxenLogo";
 import { openPath } from "@tauri-apps/plugin-opener";
 import {
   Bell,
@@ -8,7 +9,6 @@ import {
   Coffee,
   Copy,
   FolderOpen,
-  Gamepad2,
   HardDrive,
   Info,
   Palette,
@@ -976,7 +976,7 @@ export default function SettingsModal({
                 <div className="sk-setting-row">
                   <div className="sk-inline-controls">
                     <div className="sk-logo-mark" style={{ width: 40, height: 40 }}>
-                      <Gamepad2 size={20} />
+                      <NoxenLogo size={36} variant="badge" />
                     </div>
                     <div className="sk-setting-copy">
                       <strong>Noxen Launcher 0.1.0 Beta</strong>

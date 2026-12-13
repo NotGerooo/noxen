@@ -28,6 +28,7 @@ import "./sk-content.css";
 import "./sk-skins.css";
 import "./splash.css";
 import SplashScreen from "./SplashScreen";
+import NoxenLogo from "./NoxenLogo";
 import { runBootPreload } from "./preloadCache";
 import HomePage from "./HomePage";
 import InstancesPage, { type InstanceLaunchStatus } from "./InstancesPage";
@@ -65,12 +66,7 @@ const FALLBACK_NEWS: NewsItem[] = [
 ];
 
 function NoxenLogoSvg() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 2 20 6.5v11L12 22 4 17.5v-11L12 2z" />
-      <path d="M12 22V12M20 6.5l-8 5.5-8-5.5" />
-    </svg>
-  );
+  return <NoxenLogo size={20} variant="badge" />;
 }
 
 function PixelFallbackAvatar() {
@@ -277,7 +273,7 @@ function App() {
 
       if (!active) return;
       const elapsed = performance.now() - startedAt;
-      const minShow = Math.max(0, 220 - elapsed);
+      const minShow = Math.max(0, 1800 - elapsed);
       window.setTimeout(() => {
         if (!active) return;
         setSplashExiting(true);
