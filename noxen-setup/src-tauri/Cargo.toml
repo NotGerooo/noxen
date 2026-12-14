@@ -22,3 +22,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 mslnk = "0.1.8"
 winreg = "0.52"
+
+[profile.release]
+incremental = true
+codegen-units = 16
+lto = "thin"
+opt-level = 3

@@ -1,0 +1,7 @@
+{
+  "git.enableSmartCommit": true,
+  "git.confirmSync": false,
+  "git.autofetch": true,
+  "git-auto-push.pushDelay": 20,
+  "git-auto-push.silent": true
+}
