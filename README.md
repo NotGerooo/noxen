@@ -110,6 +110,11 @@ Copy-Item "src-tauri\target\release\noxen-setup.exe" "..\Noxen-Setup.exe" -Force
    - Cualquier invocación a procesos Win32 (`Command::new`) para comandos auxiliares (`where.exe`, `java -version`, hooks, apertura de URLs o Minecraft) **debe** incluir `command.creation_flags(0x08000000)` bajo `#[cfg(target_os = "windows")]` para impedir consolas negras en pantalla.
    - La gestión de Java no debe asumir que el usuario tiene el JRE instalado en el sistema: debe recurrir a `ensure_java_for_mc` para auto-descargar Eclipse Adoptium si falta la versión requerida (8, 17 o 21).
 
+8. **AUTO-PUSH EXCLUSIVO TRAS COMPILACIÓN EXITOSA**
+   - Cada vez que un comando modifique y compile código exitosamente (`npm run tauri build` con código de salida 0), debe incluir al final la sincronización automática a GitHub (`git add`, `git commit` y `git push origin main`).
+   - Si la compilación falla con cualquier error, **queda terminantemente prohibido subir cambios a Git**, garantizando que el repositorio remoto contenga únicamente código probado y funcional.
+   - Las Releases oficiales (`gh release`) se publicarán únicamente cuando el creador lo indique expresamente.
+
 7. **NORMAS TÉCNICAS DEL FRONTEND (REACT 19 / UI)**
    - Respetar la identidad gráfica OLED / Grafito de Noxen: fondo oscuro puro (`#09090c` / `#101014`), acento carmesí (`#ef4444`) o presets del usuario, bordes tenues `rgba(255, 255, 255, 0.08)` y soporte sin cortes para el logo oficial de `NoxenLogo.tsx`.
    - Menús emergentes y popovers deben incluir escuchas de cierre al hacer clic exterior (`mousedown`) o pulsar `Escape`.

@@ -4,6 +4,8 @@
   "version": "0.1.1",
   "type": "module",
   "scripts": {
+    "compile": "tauri build",
+    "compile:push": "tauri build && git add src/ src-tauri/ noxen-setup/ package.json README.md .gitignore && git commit -m \"Compilacion verificada exitosa\" && git push origin main",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
