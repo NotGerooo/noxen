@@ -85,14 +85,14 @@ Copy-Item "src-tauri\target\release\noxen-setup.exe" "..\Noxen-Setup.exe" -Force
 > **ATENCIÓN PARA CUALQUIER MODELO DE IA QUE TRABAJE EN ESTE REPOSITORIO:**  
 > Sigue estas reglas estrictas para garantizar compatibilidad con el entorno de desarrollo del creador:
 
-1. **REGLA SUPREMA: UN SOLO COMANDO POWERSHELL ATÓMICO**
+1. **REGLA SUPREMA: UN SOLO COMANDO POWERSHELL ATÓMICO (`& { ... }`)**
    - Todo código, parche, creación de archivos, pruebas o compilación debe entregarse **para copiar y pegar en un único bloque de PowerShell (`& { ... }`)**.
    - No des instrucciones fragmentadas ni pidas al usuario crear o modificar archivos manualmente línea por línea.
    - El script debe encargarse de leer, respaldar (`.bak`), reemplazar de forma exacta con codificación `UTF-8 sin BOM`, compilar (`npm run tauri build`) y dejar los ejecutables listos.
 
 2. **PREVENCIÓN ESTRICTA DEL BLOQUEO `>>` EN TERMINAL**
    - Queda terminantemente prohibido usar bloques here-string `@' ... '@` que puedan quedar abiertos o desalineados al pegarse en Windows Terminal.
-   - Toda escritura de archivos multilínea debe hacerse mediante arrays de strings `@(...)` o decodificación limpia para que nunca salgan las flechas de continuación (`>>`).
+   - Toda escritura multilínea debe hacerse mediante arrays de strings `@(...)` o decodificación limpia para que nunca salgan las flechas de continuación (`>>`).
 
 3. **EXTRACCIÓN SILENCIOSA VÍA PORTAPAPELES (SIN SPAM EN CONSOLA)**
    - Cuando necesites inspeccionar archivos, logs, fragmentos de código o estructuras comprimidas de la PC del usuario, **nunca imprimas bloques largos en la consola**.
@@ -110,18 +110,18 @@ Copy-Item "src-tauri\target\release\noxen-setup.exe" "..\Noxen-Setup.exe" -Force
    - Cualquier invocación a procesos Win32 (`Command::new`) para comandos auxiliares (`where.exe`, `java -version`, hooks, apertura de URLs o Minecraft) **debe** incluir `command.creation_flags(0x08000000)` bajo `#[cfg(target_os = "windows")]` para impedir consolas negras en pantalla.
    - La gestión de Java no debe asumir que el usuario tiene el JRE instalado en el sistema: debe recurrir a `ensure_java_for_mc` para auto-descargar Eclipse Adoptium si falta la versión requerida (8, 17 o 21).
 
-9. **AUTO-CAPTURA DE ERRORES AL PORTAPAPELES Y REGLA DE NO REGRESIÓN**
-   - Todo comando o script de compilación (`npm run tauri build`, `cargo build`, etc.) debe capturar automáticamente la salida de error en caso de fallo y guardarla directo en el portapapeles mediante `Set-Clipboard`, notificando al usuario que solo debe presionar `Ctrl + V` para pegarlo.
-   - La IA receptora tiene la **obligación estricta** de analizar a profundidad la causa raíz del diagnóstico del compilador (tipos, préstamos, imports, macros o sintaxis), verificar el contexto completo y proveer una solución integral y definitiva. Queda prohibido aplicar parches provisionales o suposiciones que generen errores en cascada.
+7. **NORMAS TÉCNICAS DEL FRONTEND (REACT 19 / UI)**
+   - Respetar la identidad gráfica OLED / Grafito de Noxen: fondo oscuro puro (`#09090c` / `#101014`), acento carmesí (`#ef4444`) o presets del usuario, bordes tenues `rgba(255, 255, 255, 0.08)` y soporte sin cortes para el logo oficial de `NoxenLogo.tsx`.
+   - Menús emergentes y popovers deben incluir escuchas de cierre al hacer clic exterior (`mousedown`) o pulsar `Escape`.
 
 8. **AUTO-PUSH EXCLUSIVO TRAS COMPILACIÓN EXITOSA**
    - Cada vez que un comando modifique y compile código exitosamente (`npm run tauri build` con código de salida 0), debe incluir al final la sincronización automática a GitHub (`git add`, `git commit` y `git push origin main`).
    - Si la compilación falla con cualquier error, **queda terminantemente prohibido subir cambios a Git**, garantizando que el repositorio remoto contenga únicamente código probado y funcional.
    - Las Releases oficiales (`gh release`) se publicarán únicamente cuando el creador lo indique expresamente.
 
-7. **NORMAS TÉCNICAS DEL FRONTEND (REACT 19 / UI)**
-   - Respetar la identidad gráfica OLED / Grafito de Noxen: fondo oscuro puro (`#09090c` / `#101014`), acento carmesí (`#ef4444`) o presets del usuario, bordes tenues `rgba(255, 255, 255, 0.08)` y soporte sin cortes para el logo oficial de `NoxenLogo.tsx`.
-   - Menús emergentes y popovers deben incluir escuchas de cierre al hacer clic exterior (`mousedown`) o pulsar `Escape`.
+9. **AUTO-CAPTURA DE ERRORES AL PORTAPAPELES Y REGLA DE NO REGRESIÓN**
+   - Todo comando o script de compilación (`npm run tauri build`, `cargo build`, etc.) debe capturar automáticamente la salida de error en caso de fallo y guardarla directo en el portapapeles mediante `Set-Clipboard`, notificando al usuario que solo debe presionar `Ctrl + V` para pegarlo.
+   - La IA receptora tiene la **obligación estricta** de analizar a profundidad la causa raíz del diagnóstico del compilador (tipos, préstamos, imports, macros o sintaxis), verificar el contexto completo y proveer una solución integral y definitiva. Queda prohibido aplicar parches provisionales o suposiciones que generen errores en cascada.
 
 ---
 
