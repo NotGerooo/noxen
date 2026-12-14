@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Settings,
   Shirt,
+  Package,
   Sparkles,
   Square,
   X
@@ -23,6 +24,7 @@ import {
 import "./App.css";
 import "./sk-shell.css";
 import "./settings-modal.css";
+import "./update-modal.css";
 import "./sk-instances.css";
 import "./sk-content.css";
 import "./sk-skins.css";
@@ -35,6 +37,7 @@ import InstancesPage, { type InstanceLaunchStatus } from "./InstancesPage";
 import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
 import ModsPage from "./ModsPage";
 import SettingsModal from "./SettingsModal";
+import UpdateModal, { AppUpdateInfo } from "./UpdateModal";
 import SkinsPage from "./SkinsPage";
 import { extractHeadFromSkin, getActiveAccount, loadAccountsState, saveAccountsState } from "./accountsStore";
 import { getPresetMeta, loadCustomIcons } from "./instanceIcons";
@@ -87,40 +90,38 @@ function PixelFallbackAvatar() {
 }
 
 function SocialIconsBar({
-  onMods,
+  onMods: _onMods,
   onToast
 }: {
   onMods: () => void;
   onToast: (msg: string) => void;
 }) {
   return (
-    <div className="sk-right-socials">
-      <button className="sk-social-btn" onClick={onMods} title="Modrinth">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 2a10 10 0 1 0 10 10" />
-          <path d="M12 6a6 6 0 1 0 6 6" />
-          <path d="M15.5 8.5 19 5" />
-        </svg>
-      </button>
-      <button className="sk-social-btn" onClick={() => onToast("Discord de Noxen")} title="Discord">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M20.3 4.4A18.5 18.5 0 0 0 15.7 3l-.6 1.2a16.8 16.8 0 0 0-6.2 0L8.3 3A18.5 18.5 0 0 0 3.7 4.4C.8 8.8 0 13.1.4 17.3a18.7 18.7 0 0 0 5.7 2.9l1.2-2a12 12 0 0 1-1.9-.9l.5-.4a13.3 13.3 0 0 0 12.2 0l.5.4a12 12 0 0 1-1.9.9l1.2 2a18.7 18.7 0 0 0 5.7-2.9c.5-4.9-.8-9.2-3.4-12.9zM8.4 14.7c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2zm7.2 0c-1.1 0-2-1-2-2.2s.9-2.2 2-2.2 2 1 2 2.2-.9 2.2-2 2.2z" />
-        </svg>
-      </button>
-      <button className="sk-social-btn" onClick={() => onToast("Noxen en X")} title="X">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M18.2 2H21l-6.5 7.4L22 22h-6l-4.7-6.2L5.8 22H3l7-8L2.5 2h6.1l4.2 5.7L18.2 2zm-1 18h1.7L7.2 3.9H5.4L17.2 20z" />
-        </svg>
-      </button>
-      <button className="sk-social-btn" onClick={() => onToast("Noxen en YouTube")} title="YouTube">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M23 7s-.2-1.6-1-2.3c-.9-1-1.9-1-2.4-1C16.2 3.4 12 3.4 12 3.4s-4.2 0-7.6.3c-.5 0-1.5.1-2.4 1C1.2 5.4 1 7 1 7S.8 8.9.8 10.8v1.8C.8 14.5 1 16.4 1 16.4s.2 1.6 1 2.3c.9 1 2.1.9 2.6 1 1.9.2 7.4.3 7.4.3s4.2 0 7.6-.3c.5-.1 1.5-.1 2.4-1 .8-.7 1-2.3 1-2.3s.2-1.9.2-3.8v-1.8C23.2 8.9 23 7 23 7zM9.7 15.1V8.6l6.1 3.3-6.1 3.2z" />
-        </svg>
-      </button>
-      <button className="sk-social-btn" onClick={() => onToast("Comunidad Noxen")} title="Comunidad">
+    <div className="sk-right-socials" style={{ width: "100%" }}>
+      <button
+        type="button"
+        className="sk-social-btn"
+        style={{
+          width: "100%",
+          height: 36,
+          borderRadius: 10,
+          gap: 8,
+          padding: "0 12px",
+          fontSize: 12,
+          fontWeight: 600,
+          justifyContent: "center"
+        }}
+        onClick={() => {
+          void invoke("open_external_url", { url: "https://github.com/NotGerooo/noxen" }).catch(() =>
+            onToast("No se pudo abrir GitHub")
+          );
+        }}
+        title="Abrir repositorio oficial en GitHub"
+      >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
           <path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.3-3.4-1.3-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.2-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.4 9.4 0 0 1 5 0c2-1.3 2.8-1 2.8-1 .5 1.4.2 2.5.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7 1 .7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z" />
         </svg>
+        <span>GitHub · Noxen</span>
       </button>
     </div>
   );
@@ -129,8 +130,8 @@ function SocialIconsBar({
 function App() {
   const [page, setPage] = useState<Page>("Home");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [instance, setInstance] = useState("Survival");
-  const [version, setVersion] = useState("Fabric 1.21.4");
+  const [instance, setInstance] = useState("");
+  const [version, setVersion] = useState("");
   const [selectedLoader, setSelectedLoader] = useState("Fabric");
   const [accountsState, setAccountsState] = useState(loadAccountsState);
   const activeAccount = getActiveAccount(accountsState);
@@ -144,6 +145,54 @@ function App() {
   const [layoutMode, setLayoutMode] = useState<"modern" | "classic">(() => loadUiSettings().layoutMode);
   const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
   const [toast, setToast] = useState<string | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [modNotice, setModNotice] = useState<{
+    modName: string;
+    modIcon: string | null;
+    instanceName: string;
+    source: string;
+    dependencies: { name: string; iconUrl: string | null; fileName: string }[];
+  } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void invoke<AppUpdateInfo | null>("check_app_update")
+        .then(upd => {
+          if (upd) setAppUpdate(upd);
+        })
+        .catch(() => {});
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    let hideTimer: number | undefined;
+    listen<{
+      modName: string;
+      modIcon: string | null;
+      instanceName: string;
+      source: string;
+      dependencies: { name: string; iconUrl: string | null; fileName: string }[];
+    }>("mod-installed-notify", event => {
+      if (!active) return;
+      setModNotice(event.payload);
+      window.dispatchEvent(new CustomEvent("noxen-content-updated"));
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        if (active) setModNotice(null);
+      }, 6500);
+    }).then(fn => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      if (hideTimer) window.clearTimeout(hideTimer);
+      unlisten?.();
+    };
+  }, []);
   const [instanceBrowser, setInstanceBrowser] = useState<{
     instance: InstanceSummary;
     initialKind: InstalledContentItem["type"];
@@ -411,7 +460,7 @@ function App() {
           <div className="sk-logo-mark">
             <NoxenLogoSvg />
           </div>
-          <span className="sk-brand-title">Noxen 0.1.0</span>
+          <span className="sk-brand-title">Noxen 0.1.1</span>
           <span className="sk-beta-badge">Beta</span>
         </div>
 
@@ -768,6 +817,7 @@ function App() {
             setLayoutMode(loadUiSettings().layoutMode);
             showToast(msg, true);
           }}
+          onUpdateFound={upd => setAppUpdate(upd)}
         />
       )}
 
@@ -777,6 +827,51 @@ function App() {
           style={{ top: quickTip.top, left: quickTip.left }}
         >
           {quickTip.label}
+        </div>
+      )}
+
+      {appUpdate && (
+        <UpdateModal update={appUpdate} onClose={() => setAppUpdate(null)} />
+      )}
+
+      {modNotice && (
+        <div className="nx-mod-toast" role="status">
+          <div className="nx-mod-toast-main">
+            <div className="nx-mod-toast-icon">
+              {modNotice.modIcon ? (
+                <img src={modNotice.modIcon} alt={modNotice.modName} />
+              ) : (
+                <Package size={18} color="#a1a1aa" />
+              )}
+            </div>
+            <div className="nx-mod-toast-copy">
+              <strong>{modNotice.modName}</strong>
+              <span>Instalado en {modNotice.instanceName}</span>
+            </div>
+            <button className="sk-toast-close" onClick={() => setModNotice(null)}>
+              <X size={14} />
+            </button>
+          </div>
+
+          {modNotice.dependencies.length > 0 && (
+            <div className="nx-mod-deps-list">
+              <span className="nx-mod-deps-label">
+                Dependencias instaladas ({modNotice.dependencies.length})
+              </span>
+              <div className="nx-mod-deps-chips">
+                {modNotice.dependencies.map((dep, idx) => (
+                  <div key={`${dep.fileName}-${idx}`} className="nx-mod-dep-chip">
+                    {dep.iconUrl ? (
+                      <img src={dep.iconUrl} alt={dep.name} />
+                    ) : (
+                      <Package size={14} className="nx-mod-dep-chip-fallback" color="#a1a1aa" />
+                    )}
+                    <span>{dep.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

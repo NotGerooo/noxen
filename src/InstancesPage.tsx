@@ -20,6 +20,8 @@ import {
   FolderOpen,
   Gamepad2,
   Globe,
+  ChevronDown,
+  ChevronUp,
   GripVertical,
   Image,
   Layers,
@@ -397,11 +399,67 @@ export default function InstancesPage({
   });
 
   const enrichedNamesRef = useRef<Set<string>>(new Set());
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const tabsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const tabsBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkSeqRef = useRef(0);
 
   useEffect(() => {
     localStorage.setItem("noxen-instance-tabs", JSON.stringify(tabPrefs));
   }, [tabPrefs]);
+
+  useEffect(() => {
+    if (!moreMenuOpen && !tabsPopoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
+      if (
+        tabsPopoverOpen &&
+        tabsPopoverRef.current &&
+        !tabsPopoverRef.current.contains(target) &&
+        !tabsBtnRef.current?.contains(target)
+      ) {
+        setTabsPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMoreMenuOpen(false);
+        setTabsPopoverOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen, tabsPopoverOpen]);
+
+  useEffect(() => {
+    if (!draggedTab) return;
+    const onUp = () => {
+      setDraggedTab(null);
+      setDragOverTab(null);
+    };
+    window.addEventListener("mouseup", onUp);
+    return () => window.removeEventListener("mouseup", onUp);
+  }, [draggedTab]);
+
+  const moveTabStep = (id: InstanceTabId, delta: -1 | 1) => {
+    setTabPrefs(prev => {
+      const order = [...prev.order];
+      const idx = order.indexOf(id);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= order.length) return prev;
+      const [item] = order.splice(idx, 1);
+      order.splice(nextIdx, 0, item);
+      return { ...prev, order };
+    });
+  };
 
   useEffect(() => {
     const syncIcons = () => setCustomIcons(loadCustomIcons());
@@ -1399,10 +1457,6 @@ export default function InstancesPage({
   };
 
   const deleteInstance = (instance: InstanceItem) => {
-    if (instances.length === 1) {
-      onToast?.("Debes conservar al menos una instancia");
-      return;
-    }
     setConfirmDeleteInst(instance);
   };
 
@@ -1410,14 +1464,16 @@ export default function InstancesPage({
     const instance = confirmDeleteInst;
     setConfirmDeleteInst(null);
     if (!instance) return;
-    if (instance.id !== "default") {
-      void invoke("delete_instance_directory", { instanceId: instance.id }).catch(() => {});
-    }
+    void invoke("delete_instance_directory", { instanceId: instance.id }).catch(() => {});
     const updated = instances.filter(item => item.id !== instance.id);
     setInstances(updated);
     if (activeInstanceId === instance.id) setActiveInstanceId(null);
-    if (selectedName === instance.name && updated[0]) {
-      onSelect(updated[0].name, updated[0].version, updated[0].loader);
+    if (selectedName === instance.name) {
+      if (updated[0]) {
+        onSelect(updated[0].name, updated[0].version, updated[0].loader);
+      } else {
+        onSelect("", "", "Fabric");
+      }
     }
     onToast?.(`Instancia "${instance.name}" eliminada`);
   };
@@ -1636,8 +1692,21 @@ export default function InstancesPage({
     const customImg = customIcons[inst.id];
     const preset = getPresetMeta(inst.icon_preset);
     return (
-      <div className={className} style={{ background: preset.bg, color: preset.fg }}>
-        {customImg ? <img src={customImg} alt={inst.name} /> : preset.svgDataUrl ? <img src={preset.svgDataUrl} alt={inst.name} /> : <span>{preset.short}</span>}
+      <div
+        className={className}
+        style={
+          customImg
+            ? { padding: 0, overflow: "hidden", background: "transparent" }
+            : { background: preset.bg, color: preset.fg }
+        }
+      >
+        {customImg ? (
+          <img src={customImg} alt={inst.name} style={{ width: "100%", height: "100%", objectFit: "cover", imageRendering: "auto" }} />
+        ) : preset.svgDataUrl ? (
+          <img src={preset.svgDataUrl} alt={inst.name} />
+        ) : (
+          <span>{preset.short}</span>
+        )}
       </div>
     );
   };
@@ -1723,11 +1792,21 @@ export default function InstancesPage({
               <button
                 type="button"
                 className="sk-inst-avatar sk-inst-avatar-btn"
-                style={{ background: presetMeta.bg, color: presetMeta.fg }}
+                style={
+                  customImg
+                    ? { padding: 0, overflow: "hidden", background: "transparent" }
+                    : { background: presetMeta.bg, color: presetMeta.fg }
+                }
                 onClick={() => setIconPickerForInstance(activeInstance)}
                 title="Clic para cambiar icono o subir imagen"
               >
-                {customImg ? <img src={customImg} alt={activeInstance.name} /> : presetMeta.svgDataUrl ? <img src={presetMeta.svgDataUrl} alt={activeInstance.name} /> : <span>{presetMeta.short}</span>}
+                {customImg ? (
+                  <img src={customImg} alt={activeInstance.name} style={{ width: "100%", height: "100%", objectFit: "cover", imageRendering: "auto" }} />
+                ) : presetMeta.svgDataUrl ? (
+                  <img src={presetMeta.svgDataUrl} alt={activeInstance.name} />
+                ) : (
+                  <span>{presetMeta.short}</span>
+                )}
               </button>
               <div>
                 <div className="sk-inst-badges">
@@ -1834,7 +1913,7 @@ export default function InstancesPage({
               <span>Ajustes de la instancia</span>
             </button>
 
-            <div className="sk-popover-anchor" style={{ display: "flex" }}>
+            <div ref={moreMenuRef} className="sk-popover-anchor" style={{ display: "flex" }}>
               <button
                 type="button"
                 className="sk-inst-action-cell"
@@ -1918,6 +1997,7 @@ export default function InstancesPage({
           </nav>
 
           <button
+            ref={tabsBtnRef}
             type="button"
             className="sk-icon-square"
             style={{
@@ -1935,44 +2015,57 @@ export default function InstancesPage({
           </button>
 
           {tabsPopoverOpen && (
-            <div className="sk-tabs-popover">
+            <div ref={tabsPopoverRef} className="sk-tabs-popover">
               <h4>Personalizar pestañas</h4>
-              {tabPrefs.order.map(id => {
+              {tabPrefs.order.map((id, idx) => {
                 const Icon = TAB_ICONS[id];
                 const isVis = tabPrefs.visible[id];
                 const isFav = tabPrefs.favorite === id;
                 return (
                   <div
                     key={id}
-                    draggable
-                    onDragStart={() => setDraggedTab(id)}
-                    onDragOver={e => {
-                      e.preventDefault();
-                      if (dragOverTab !== id) setDragOverTab(id);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverTab === id) setDragOverTab(null);
-                    }}
-                    onDrop={e => {
-                      e.preventDefault();
-                      if (draggedTab) reorderTab(draggedTab, id);
-                      setDraggedTab(null);
-                      setDragOverTab(null);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedTab(null);
-                      setDragOverTab(null);
+                    onMouseEnter={() => {
+                      if (draggedTab && draggedTab !== id) {
+                        setDragOverTab(id);
+                        reorderTab(draggedTab, id);
+                      }
                     }}
                     className={`sk-tabs-pop-row ${!isVis ? "dim" : ""} ${
                       dragOverTab === id && draggedTab !== id ? "drag-over" : ""
                     }`}
                   >
-                    <div className="sk-tabs-pop-left">
+                    <div
+                      className="sk-tabs-pop-left"
+                      style={{ cursor: "grab", userSelect: "none" }}
+                      onMouseDown={e => {
+                        e.preventDefault();
+                        setDraggedTab(id);
+                      }}
+                      title="Arrastra para reordenar"
+                    >
                       <GripVertical size={13} style={{ color: "var(--nx-text-dim)" }} />
                       <Icon size={14} />
                       <span>{id}</span>
                     </div>
                     <div className="sk-tabs-pop-right">
+                      <button
+                        type="button"
+                        className="sk-action-icon"
+                        disabled={idx === 0}
+                        onClick={() => moveTabStep(id, -1)}
+                        title="Subir"
+                      >
+                        <ChevronUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="sk-action-icon"
+                        disabled={idx === tabPrefs.order.length - 1}
+                        onClick={() => moveTabStep(id, 1)}
+                        title="Bajar"
+                      >
+                        <ChevronDown size={13} />
+                      </button>
                       <button
                         type="button"
                         className="sk-action-icon"

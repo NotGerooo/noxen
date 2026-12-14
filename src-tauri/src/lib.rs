@@ -294,23 +294,7 @@ fn detect_folder_instance_meta(dir: &Path) -> (String, String, String, Option<St
 fn load_instances(app: AppHandle) -> Result<Vec<Instance>, String> {
     let path = instances_file(&app)?;
     let mut list: Vec<Instance> = if !path.exists() {
-        let defaults = vec![Instance {
-            id: "default".into(),
-            name: "Survival".into(),
-            version: "1.21.10".into(),
-            loader: "Fabric".into(),
-            java_path: None,
-            icon_preset: Some("lectern".into()),
-            folder_name: None,
-        custom_memory_mb: None,
-        jvm_args: None,
-        custom_window: false,
-        window_width: None,
-        window_height: None,
-        fullscreen: None,
-        pre_launch_hook: None,
-        post_exit_hook: None
-    }];
+        let defaults: Vec<Instance> = Vec::new();
         let json = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
         fs::write(&path, json).map_err(|e| e.to_string())?;
         defaults
@@ -508,9 +492,14 @@ fn instance_game_directory(minecraft: &Path, instance_id: &str) -> Result<PathBu
 
 #[tauri::command]
 fn detect_java() -> JavaInfo {
-    let result = Command::new("where.exe")
-        .arg("java")
-        .output();
+    let mut where_cmd = Command::new("where.exe");
+    where_cmd.arg("java");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        where_cmd.creation_flags(0x08000000);
+    }
+    let result = where_cmd.output();
 
     let output = match result {
         Ok(output) if output.status.success() => output,
@@ -537,9 +526,14 @@ fn detect_java() -> JavaInfo {
         }
     };
 
-    let version_result = Command::new(&java_path)
-        .arg("-version")
-        .output();
+    let mut ver_cmd = Command::new(&java_path);
+    ver_cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        ver_cmd.creation_flags(0x08000000);
+    }
+    let version_result = ver_cmd.output();
 
     match version_result {
         Ok(output) => {
@@ -570,8 +564,14 @@ fn validate_java(path: String) -> Result<JavaInfo, String> {
         return Err("No se encontró el ejecutable Java en esa ruta.".into());
     }
 
-    let output = Command::new(&java_path)
-        .arg("-version")
+    let mut val_cmd = Command::new(&java_path);
+    val_cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        val_cmd.creation_flags(0x08000000);
+    }
+    let output = val_cmd
         .output()
         .map_err(|e| format!("No se pudo ejecutar Java: {}", e))?;
 
@@ -950,15 +950,10 @@ async fn install_instance(
 
     let installer_path = installers.join(filename);
     let _ = app.emit("install-progress", format!("Descargando instalador oficial de {loader}..."));
-    download_file(client, url, installer_path.clone(), None).await?;
+    download_file(client.clone(), url, installer_path.clone(), None).await?;
 
     let _ = app.emit("install-progress", format!("Instalando {loader} (esto puede tardar un momento)..."));
-    let java = PathBuf::from(
-        detect_java_for_mc(&version)
-            .path
-            .or_else(|| detect_java().path)
-            .unwrap_or_else(|| "java".into()),
-    );
+    let java = ensure_java_for_mc(&client, &app, &minecraft, &version).await?;
 
     let mut command = std::process::Command::new(java);
     command.arg("-jar").arg(&installer_path);
@@ -1517,11 +1512,11 @@ async fn launch_instance(
         }
         custom
     } else if launcher_settings.auto_manage_java {
-        PathBuf::from(detect_java_for_mc(&version).path.or_else(|| detect_java().path).unwrap_or_else(|| "java".into()))
+        ensure_java_for_mc(&client, &app, &minecraft, &version).await?
     } else if let Some(detected_path) = detect_java().path {
         PathBuf::from(detected_path)
     } else {
-        PathBuf::from("java")
+        ensure_java_for_mc(&client, &app, &minecraft, &version).await?
     };
 
     let pre_hook = inst_cfg
@@ -1544,6 +1539,11 @@ async fn launch_instance(
         .to_string();
 
     let mut command = Command::new(java);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
     command.args(jvm_args);
     command.arg(main_class);
     command.args(game_args);
@@ -1934,7 +1934,45 @@ async fn install_modrinth_mod(
     fs::create_dir_all(&target_directory).map_err(|e| e.to_string())?;
     fs::write(target_directory.join(filename), &bytes).map_err(|e| e.to_string())?;
 
-    Ok(format!("{} instalado en {}.", filename, instance.name))
+    let installed_deps = if ctype == "mod" {
+        resolve_and_install_modrinth_deps(
+            &client,
+            &project_id,
+            &version_data,
+            &loader,
+            &instance.version,
+            &target_directory,
+        )
+        .await
+    } else {
+        Vec::new()
+    };
+
+    let (main_name, main_icon) = fetch_modrinth_project_meta(&client, &project_id)
+        .await
+        .unwrap_or_else(|| (filename.to_string(), None));
+
+    let _ = app.emit(
+        "mod-installed-notify",
+        ModInstalledNotice {
+            mod_name: main_name,
+            mod_icon: main_icon,
+            instance_name: instance.name.clone(),
+            source: "modrinth".into(),
+            dependencies: installed_deps.clone(),
+        },
+    );
+
+    if installed_deps.is_empty() {
+        Ok(format!("{} instalado en {}.", filename, instance.name))
+    } else {
+        Ok(format!(
+            "{} (+{} dependencias) instalado en {}.",
+            filename,
+            installed_deps.len(),
+            instance.name
+        ))
+    }
 }
 
 #[derive(Serialize)]
@@ -3021,7 +3059,46 @@ async fn install_curseforge_file(
     fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
     fs::write(target_dir.join(filename), &bytes).map_err(|e| e.to_string())?;
 
-    Ok(format!("{} instalado en {}.", filename, instance.name))
+    let installed_deps = if ctype == "mod" {
+        resolve_and_install_cf_deps(
+            &client,
+            &api_key,
+            &project_id,
+            file_data,
+            &instance.loader,
+            &instance.version,
+            &target_dir,
+        )
+        .await
+    } else {
+        Vec::new()
+    };
+
+    let (main_name, main_icon) = fetch_cf_project_meta(&client, &api_key, &project_id)
+        .await
+        .unwrap_or_else(|| (filename.to_string(), None));
+
+    let _ = app.emit(
+        "mod-installed-notify",
+        ModInstalledNotice {
+            mod_name: main_name,
+            mod_icon: main_icon,
+            instance_name: instance.name.clone(),
+            source: "curseforge".into(),
+            dependencies: installed_deps.clone(),
+        },
+    );
+
+    if installed_deps.is_empty() {
+        Ok(format!("{} instalado en {}.", filename, instance.name))
+    } else {
+        Ok(format!(
+            "{} (+{} dependencias) instalado en {}.",
+            filename,
+            installed_deps.len(),
+            instance.name
+        ))
+    }
 }
 
 #[tauri::command]
@@ -3420,9 +3497,6 @@ fn duplicate_instance_directory(
 
 #[tauri::command]
 fn delete_instance_directory(instance_id: String, app: AppHandle) -> Result<(), String> {
-    if instance_id == "default" {
-        return Ok(());
-    }
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     if let Ok(dir) = instance_game_directory(&minecraft, &instance_id) {
@@ -3457,7 +3531,7 @@ $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
 $d = New-Object System.Windows.Forms.OpenFileDialog
 $d.Title = 'Importar instancia o modpack'
-$d.Filter = 'Compatibles (*.noxen;*.mrpack;*.zip)|*.noxen;*.mrpack;*.zip|Paquete NOXEN (*.noxen)|*.noxen|Modrinth (*.mrpack)|*.mrpack|ZIP / CurseForge / Prism (*.zip)|*.zip|Todos (*.*)|*.*'
+$d.Filter = 'Compatibles (*.noxen;*.skpack;*.mrpack;*.zip)|*.noxen;*.skpack;*.mrpack;*.zip|Paquete NOXEN (*.noxen)|*.noxen|SKlauncher (*.skpack)|*.skpack|Modrinth (*.mrpack)|*.mrpack|ZIP / CurseForge / Prism (*.zip)|*.zip|Todos (*.*)|*.*'
 if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }
 $owner.Dispose()
 "#)
@@ -3607,6 +3681,43 @@ fn find_zip_entry_suffix(archive: &mut zip::ZipArchive<fs::File>, suffix: &str) 
     Some((name, buf))
 }
 
+fn resolve_nested_skpack(src: &Path) -> Option<PathBuf> {
+    if src.is_dir() { return None; }
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext != "zip" { return None; }
+    let f = fs::File::open(src).ok()?;
+    let mut archive = zip::ZipArchive::new(f).ok()?;
+    for name in ["noxen.instance.json", "modrinth.index.json", "manifest.json", "mmc-pack.json", "skpack.json"] {
+        if find_zip_entry_suffix(&mut archive, name).is_some() {
+            return None;
+        }
+    }
+    let mut nested_idx: Option<usize> = None;
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            if !entry.is_dir() && entry.name().to_ascii_lowercase().ends_with(".skpack") {
+                nested_idx = Some(i);
+                break;
+            }
+        }
+    }
+    let idx = nested_idx?;
+    let mut entry = archive.by_index(idx).ok()?;
+    let temp_path = std::env::temp_dir().join("noxen-nested-import.skpack");
+    let mut out = fs::File::create(&temp_path).ok()?;
+    std::io::copy(&mut entry, &mut out).ok()?;
+    Some(temp_path)
+}
+
+fn normalize_sk_loader(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.contains("neoforge") { "NeoForge".into() }
+    else if lower.contains("forge") { "Forge".into() }
+    else if lower.contains("fabric") { "Fabric".into() }
+    else if lower.contains("quilt") { "Quilt".into() }
+    else { "Vanilla".into() }
+}
+
 #[tauri::command]
 fn inspect_import_source(path: String) -> Result<ImportInspection, String> {
     let src = PathBuf::from(&path);
@@ -3680,7 +3791,8 @@ fn inspect_import_source(path: String) -> Result<ImportInspection, String> {
         });
     }
 
-    let file = fs::File::open(&src).map_err(|e| format!("No se pudo abrir el archivo: {e}"))?;
+    let effective_src = resolve_nested_skpack(&src).unwrap_or_else(|| src.clone());
+    let file = fs::File::open(&effective_src).map_err(|e| format!("No se pudo abrir el archivo: {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("El archivo no es un paquete ZIP válido (.noxen/.mrpack/.zip): {e}"))?;
 
     if let Some((_, raw)) = find_zip_entry_suffix(&mut archive, "noxen.instance.json") {
@@ -3706,6 +3818,39 @@ fn inspect_import_source(path: String) -> Result<ImportInspection, String> {
             has_saves,
             icon_preset: meta["icon_preset"].as_str().map(String::from),
             custom_icon_data_url: meta["custom_icon_data_url"].as_str().map(String::from).or_else(|| find_zip_icon_data_url(&mut archive, None)),
+            needs_version_confirm: false,
+        });
+    }
+
+    if let Some((_, raw)) = find_zip_entry_suffix(&mut archive, "skpack.json") {
+        let sk: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        let mc = sk["minecraft"]["minecraftVersion"]
+            .as_str()
+            .unwrap_or("1.21.4")
+            .to_string();
+        let loader = normalize_sk_loader(sk["minecraft"]["gameType"].as_str().unwrap_or("vanilla"));
+        let mods_count = sk["files"].as_array().map(|a| a.len()).unwrap_or(0);
+        let mut has_saves = false;
+        for i in 0..archive.len() {
+            if let Ok(e) = archive.by_index(i) {
+                if e.name().replace('\\', "/").contains("saves/") {
+                    has_saves = true;
+                    break;
+                }
+            }
+        }
+        return Ok(ImportInspection {
+            path,
+            is_dir: false,
+            format: "skpack".into(),
+            format_label: "SKlauncher (.skpack)".into(),
+            suggested_name: sk["name"].as_str().unwrap_or(&fallback_name).to_string(),
+            mc_version: mc,
+            loader,
+            mods_count,
+            has_saves,
+            icon_preset: None,
+            custom_icon_data_url: find_zip_icon_data_url(&mut archive, None),
             needs_version_confirm: false,
         });
     }
@@ -3854,7 +3999,7 @@ fn extract_zip_with_strip(archive: &mut zip::ZipArchive<fs::File>, dest_dir: &Pa
         let Some(rel_str) = matched_rel else { continue; };
         let rel_clean = rel_str.trim_start_matches('/');
         if rel_clean.is_empty() { continue; }
-        if matches!(rel_clean, "noxen.instance.json" | "modrinth.index.json" | "manifest.json" | "mmc-pack.json" | "instance.cfg") {
+        if matches!(rel_clean, "noxen.instance.json" | "modrinth.index.json" | "manifest.json" | "mmc-pack.json" | "instance.cfg" | "skpack.json") {
             continue;
         }
         let top = rel_clean.split('/').next().unwrap_or("");
@@ -3887,6 +4032,7 @@ async fn import_instance_package(
         return Err("El archivo o carpeta seleccionado no existe".into());
     }
 
+    let effective_file_src = resolve_nested_skpack(&src).unwrap_or_else(|| src.clone());
     let info = inspect_import_source(source_path.clone())?;
     let clean_name = if instance_name.trim().is_empty() { info.suggested_name.clone() } else { instance_name.trim().to_string() };
     let final_version = if version.trim().is_empty() { info.mc_version.clone() } else { version.trim().to_string() };
@@ -3930,9 +4076,79 @@ async fn import_instance_package(
             copy_dir_filtered(&mc_dir, &game_directory, true)?;
         }
     } else {
+        let archive_src = &effective_file_src;
         match info.format.as_str() {
+            "skpack" => {
+                let mut content_items: Vec<serde_json::Value> = Vec::new();
+                let download_queue: Vec<(String, PathBuf, Option<String>)> = {
+                    let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
+                    let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+                    let (_, raw) = find_zip_entry_suffix(&mut archive, "skpack.json")
+                        .ok_or("No se encontró skpack.json")?;
+                    let sk: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+                    let mut q = Vec::new();
+                    if let Some(pack_files) = sk["files"].as_array() {
+                        for (idx, item) in pack_files.iter().enumerate() {
+                            let Some(rel_str) = item["path"].as_str() else { continue; };
+                            let rel_path = Path::new(rel_str);
+                            if rel_path.is_absolute() || !rel_path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                                continue;
+                            }
+                            let enabled = item["enabled"].as_bool().unwrap_or(true);
+                            let final_rel = if enabled { rel_str.to_string() } else { format!("{rel_str}.disabled") };
+                            let Some(url_str) = item["downloads"].as_array().and_then(|d| d.first()).and_then(|u| u.as_str()) else { continue; };
+                            if !url_str.starts_with("https://") { continue; }
+                            let sha1_hash = item["hashes"]["sha1"].as_str().map(String::from);
+                            q.push((url_str.to_string(), game_directory.join(&final_rel), sha1_hash.clone()));
+
+                            let base_fname = Path::new(&final_rel)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(rel_str)
+                                .to_string();
+                            let clean_name = base_fname
+                                .trim_end_matches(".disabled")
+                                .trim_end_matches(".jar")
+                                .trim_end_matches(".zip")
+                                .to_string();
+                            let ctype = item["contentType"].as_str().unwrap_or("mod");
+                            let mapped_type = match ctype {
+                                "resourcepack" => "resourcepack",
+                                "shader" | "shaderpack" => "shader",
+                                "datapack" => "datapack",
+                                _ => "mod",
+                            };
+                            content_items.push(serde_json::json!({
+                                "id": format!("sk-{idx}-{base_fname}"),
+                                "projectId": item["projectId"].as_str(),
+                                "versionId": item["versionId"].as_str(),
+                                "source": item["source"].as_str().unwrap_or("modrinth"),
+                                "name": clean_name,
+                                "author": "SKpack",
+                                "versionLabel": "SKpack",
+                                "fileName": base_fname,
+                                "enabled": enabled,
+                                "type": mapped_type,
+                                "iconUrl": serde_json::Value::Null,
+                                "sha1": sha1_hash
+                            }));
+                        }
+                    }
+                    q
+                };
+                if !content_items.is_empty() {
+                    content_metadata = Some(serde_json::Value::Array(content_items));
+                }
+                if !download_queue.is_empty() {
+                    let client = reqwest::Client::new();
+                    download_batch(&client, &app, download_queue, "Importando .skpack").await?;
+                }
+                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
+                let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+                extract_zip_with_strip(&mut archive, &game_directory, &["overrides/", "client-overrides/"])?;
+            }
             "noxen" => {
-                let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                 let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 if let Some((_, raw)) = find_zip_entry_suffix(&mut archive, "noxen.instance.json") {
                     if let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&raw) {
@@ -3946,7 +4162,7 @@ async fn import_instance_package(
             }
             "mrpack" => {
                 let download_queue: Vec<(String, PathBuf, Option<String>)> = {
-                    let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                    let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                     let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                     let (_, raw) = find_zip_entry_suffix(&mut archive, "modrinth.index.json")
                         .ok_or("No se encontró modrinth.index.json")?;
@@ -3970,13 +4186,13 @@ async fn import_instance_package(
                     let client = reqwest::Client::new();
                     download_batch(&client, &app, download_queue, "Importando modpack").await?;
                 }
-                let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                 let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 extract_zip_with_strip(&mut archive, &game_directory, &["overrides/", "client-overrides/"])?;
             }
             "curseforge" => {
                 let (file_ids, overrides_dir): (Vec<u64>, String) = {
-                    let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                    let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                     let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                     let (_, raw) = find_zip_entry_suffix(&mut archive, "manifest.json")
                         .ok_or("No se encontró manifest.json")?;
@@ -4010,12 +4226,12 @@ async fn import_instance_package(
                         download_batch(&client, &app, q, "Importando CurseForge").await?;
                     }
                 }
-                let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                 let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 extract_zip_with_strip(&mut archive, &game_directory, &[&overrides_dir])?;
             }
             "multimc" => {
-                let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                 let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 let has_dot_mc = (0..archive.len()).any(|i| archive.by_index(i).ok().map(|e| e.name().replace('\\', "/").contains(".minecraft/")).unwrap_or(false));
                 let has_mc = (0..archive.len()).any(|i| archive.by_index(i).ok().map(|e| e.name().replace('\\', "/").contains("minecraft/")).unwrap_or(false));
@@ -4028,7 +4244,7 @@ async fn import_instance_package(
                 }
             }
             _ => {
-                let f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
                 let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
                 let has_dot_mc = (0..archive.len()).any(|i| archive.by_index(i).ok().map(|e| e.name().replace('\\', "/").contains(".minecraft/")).unwrap_or(false));
                 let has_mc = (0..archive.len()).any(|i| archive.by_index(i).ok().map(|e| e.name().replace('\\', "/").contains("minecraft/")).unwrap_or(false));
@@ -4369,6 +4585,11 @@ fn run_hook_command(cmd_line: &str, work_dir: &Path) -> Result<(), String> {
         c
     };
     cmd.current_dir(work_dir);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     let status = cmd.status().map_err(|e| format!("Error ejecutando hook: {e}"))?;
     if !status.success() {
         return Err(format!("El hook finalizó con código {:?}", status.code()));
@@ -4391,6 +4612,208 @@ fn parse_java_major(ver_line: &str) -> u32 {
         }
     }
     0
+}
+
+fn required_java_major(mc_version: &str) -> u32 {
+    let parts: Vec<u32> = mc_version
+        .split('.')
+        .filter_map(|s| s.parse::<u32>().ok())
+        .collect();
+    if parts.first().copied().unwrap_or(0) >= 26 {
+        21
+    } else if parts.len() >= 2
+        && parts[0] == 1
+        && (parts[1] >= 21 || (parts[1] == 20 && parts.get(2).copied().unwrap_or(0) >= 5))
+    {
+        21
+    } else if parts.len() >= 2 && parts[0] == 1 && parts[1] >= 17 {
+        17
+    } else {
+        8
+    }
+}
+
+fn find_java_exe_recursive(dir: &Path, depth: u8) -> Option<PathBuf> {
+    let direct = dir.join("bin").join("java.exe");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if depth == 0 {
+        return None;
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(found) = find_java_exe_recursive(&p, depth - 1) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_java_compatible_major(exe: &Path, required_major: u32) -> bool {
+    if !exe.is_file() {
+        return false;
+    }
+    if let Ok(info) = validate_java(exe.to_string_lossy().to_string()) {
+        if !info.installed {
+            return false;
+        }
+        let major = info.version.as_deref().map(parse_java_major).unwrap_or(0);
+        if required_major >= 21 {
+            return major >= 21;
+        }
+        return major == required_major;
+    }
+    false
+}
+
+fn find_exact_local_java(minecraft: &Path, required_major: u32) -> Option<PathBuf> {
+    let managed = minecraft.join("runtime").join(format!("java-{required_major}"));
+    if managed.is_dir() {
+        if let Some(exe) = find_java_exe_recursive(&managed, 2) {
+            if is_java_compatible_major(&exe, required_major) {
+                return Some(exe);
+            }
+        }
+    }
+
+    let mut search_roots: Vec<PathBuf> = vec![
+        PathBuf::from(r"C:\Program Files\Java"),
+        PathBuf::from(r"C:\Program Files\Eclipse Adoptium"),
+        PathBuf::from(r"C:\Program Files\Microsoft"),
+        PathBuf::from(r"C:\Program Files\Zulu"),
+        PathBuf::from(r"C:\Program Files\Amazon Corretto"),
+        PathBuf::from(r"C:\Program Files (x86)\Java"),
+        PathBuf::from(r"C:\Program Files (x86)\Minecraft Launcher\runtime"),
+    ];
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        search_roots.push(
+            PathBuf::from(local_app)
+                .join(r"Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime"),
+        );
+    }
+
+    for root in search_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(&root) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(exe) = find_java_exe_recursive(&p, 3) {
+                        if is_java_compatible_major(&exe, required_major) {
+                            return Some(exe);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(p) = detect_java().path {
+        let exe = PathBuf::from(p);
+        if is_java_compatible_major(&exe, required_major) {
+            return Some(exe);
+        }
+    }
+
+    None
+}
+
+async fn ensure_java_for_mc(
+    client: &reqwest::Client,
+    app: &AppHandle,
+    minecraft: &Path,
+    mc_version: &str,
+) -> Result<PathBuf, String> {
+    let required = required_java_major(mc_version);
+    if let Some(found) = find_exact_local_java(minecraft, required) {
+        return Ok(found);
+    }
+
+    let runtime_root = minecraft.join("runtime");
+    fs::create_dir_all(&runtime_root).map_err(|e| e.to_string())?;
+    let target_dir = runtime_root.join(format!("java-{required}"));
+    let tmp_dir = runtime_root.join(format!("java-{required}.tmp"));
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    let _ = app.emit(
+        "install-progress",
+        format!("Descargando Java {required} (solo la primera vez)..."),
+    );
+
+    let url = format!(
+        "https://api.adoptium.net/v3/binary/latest/{required}/ga/windows/x64/jre/hotspot/normal/eclipse"
+    );
+
+    let resp = client
+        .get(&url)
+        .header("User-Agent", "NoxenLauncher/0.1.0")
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo descargar Java {required}. Verifica tu internet: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Error HTTP {} al descargar Java {required} desde Adoptium.",
+            resp.status()
+        ));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Error leyendo paquete de Java {required}: {e}"))?;
+
+    let _ = app.emit("install-progress", format!("Extrayendo Java {required}..."));
+
+    let tmp_clone = tmp_dir.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        use std::io::{Cursor, Read, Write};
+        fs::create_dir_all(&tmp_clone).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_ref()))
+            .map_err(|e| format!("Archivo ZIP de Java inválido: {e}"))?;
+        let mut buf = vec![0u8; 65536];
+        for i in 0..archive.len() {
+            let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+            let rel = match file.enclosed_name() {
+                Some(p) => p.to_owned(),
+                None => continue,
+            };
+            let out = tmp_clone.join(rel);
+            if file.is_dir() {
+                fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            } else {
+                if let Some(parent) = out.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                let mut out_f = fs::File::create(&out).map_err(|e| e.to_string())?;
+                loop {
+                    let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    out_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if target_dir.exists() {
+        let _ = fs::remove_dir_all(&target_dir);
+    }
+    fs::rename(&tmp_dir, &target_dir).map_err(|e| format!("Error guardando Java {required}: {e}"))?;
+
+    find_java_exe_recursive(&target_dir, 2)
+        .ok_or_else(|| format!("Java {required} descargado pero no se encontró bin/java.exe."))
 }
 
 fn detect_java_for_mc(mc_version: &str) -> JavaInfo {
@@ -4480,6 +4903,621 @@ fn copy_instance_options_txt(source_id: String, target_id: String, app: AppHandl
     Ok(())
 }
 
+#[tauri::command]
+fn is_uninstaller_available() -> bool {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return dir.join("uninstall.exe").exists();
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn launch_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("No se pudo localizar el ejecutable: {e}"))?;
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| "No se pudo obtener la carpeta de instalación".to_string())?;
+    let uninstall_exe = install_dir.join("uninstall.exe");
+
+    if !uninstall_exe.exists() {
+        return Err("No se encontró uninstall.exe. Instala Noxen usando Noxen-Setup.exe para habilitar esta opción.".into());
+    }
+
+    std::process::Command::new(&uninstall_exe)
+        .arg("--uninstall")
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar el desinstalador: {e}"))?;
+
+    app.exit(0);
+    Ok(())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledDepNotice {
+    name: String,
+    icon_url: Option<String>,
+    file_name: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModInstalledNotice {
+    mod_name: String,
+    mod_icon: Option<String>,
+    instance_name: String,
+    source: String,
+    dependencies: Vec<InstalledDepNotice>,
+}
+
+async fn fetch_modrinth_project_meta(
+    client: &reqwest::Client,
+    project_id: &str,
+) -> Option<(String, Option<String>)> {
+    let url = format!("https://api.modrinth.com/v2/project/{}", project_id);
+    let data: serde_json::Value = client
+        .get(&url)
+        .header("User-Agent", "NOXEN/0.1.0")
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let title = data["title"].as_str()?.to_string();
+    let icon = data["icon_url"].as_str().map(String::from);
+    Some((title, icon))
+}
+
+async fn resolve_and_install_modrinth_deps(
+    client: &reqwest::Client,
+    root_project_id: &str,
+    root_version_data: &serde_json::Value,
+    loader: &str,
+    mc_version: &str,
+    target_dir: &Path,
+) -> Vec<InstalledDepNotice> {
+    use std::collections::{HashSet, VecDeque};
+
+    let mut installed = Vec::new();
+    let mut visited = HashSet::new();
+    visited.insert(root_project_id.to_string());
+
+    let mut queue: VecDeque<(Option<String>, Option<String>, u8)> = VecDeque::new();
+    if let Some(deps) = root_version_data["dependencies"].as_array() {
+        for d in deps {
+            if d["dependency_type"].as_str() == Some("required") {
+                let pid = d["project_id"].as_str().map(String::from);
+                let vid = d["version_id"].as_str().map(String::from);
+                if pid.is_some() || vid.is_some() {
+                    queue.push_back((pid, vid, 0));
+                }
+            }
+        }
+    }
+
+    while let Some((opt_pid, opt_vid, depth)) = queue.pop_front() {
+        if installed.len() >= 20 || depth > 2 {
+            break;
+        }
+        if let Some(ref pid) = opt_pid {
+            if visited.contains(pid) {
+                continue;
+            }
+        }
+
+        let ver_json: serde_json::Value = if let Some(ref vid) = opt_vid {
+            let u = format!("https://api.modrinth.com/v2/version/{}", vid);
+            match client.get(&u).header("User-Agent", "NOXEN/0.1.0").send().await {
+                Ok(r) if r.status().is_success() => match r.json().await {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                },
+                _ => continue,
+            }
+        } else if let Some(ref pid) = opt_pid {
+            let loaders_json = serde_json::to_string(&vec![loader]).unwrap_or_else(|_| "[]".into());
+            let gv_json = serde_json::to_string(&vec![mc_version]).unwrap_or_else(|_| "[]".into());
+            let u = format!(
+                "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}",
+                pid, loaders_json, gv_json
+            );
+            let arr: Vec<serde_json::Value> = match client.get(&u).header("User-Agent", "NOXEN/0.1.0").send().await {
+                Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            if let Some(first) = arr.into_iter().next() {
+                first
+            } else {
+                let u_any = format!(
+                    "https://api.modrinth.com/v2/project/{}/version?loaders={}",
+                    pid, loaders_json
+                );
+                let arr_any: Vec<serde_json::Value> = match client.get(&u_any).header("User-Agent", "NOXEN/0.1.0").send().await {
+                    Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                match arr_any.into_iter().next() {
+                    Some(first) => first,
+                    None => continue,
+                }
+            }
+        } else {
+            continue;
+        };
+
+        let dep_pid = ver_json["project_id"]
+            .as_str()
+            .map(String::from)
+            .or(opt_pid)
+            .unwrap_or_default();
+        if dep_pid.is_empty() || !visited.insert(dep_pid.clone()) {
+            continue;
+        }
+
+        let files = match ver_json["files"].as_array() {
+            Some(f) => f,
+            None => continue,
+        };
+        let file = match files
+            .iter()
+            .find(|f| f["primary"].as_bool() == Some(true))
+            .or_else(|| files.first())
+        {
+            Some(f) => f,
+            None => continue,
+        };
+        let filename = match file["filename"].as_str() {
+            Some(n) if !n.contains('/') && !n.contains('\\') && n.to_ascii_lowercase().ends_with(".jar") => n,
+            _ => continue,
+        };
+        let dl_url = match file["url"].as_str() {
+            Some(u) if u.starts_with("https://") => u,
+            _ => continue,
+        };
+
+        let dest = target_dir.join(filename);
+        let disabled_dest = target_dir.join(format!("{filename}.disabled"));
+        if !dest.exists() && !disabled_dest.exists() {
+            if let Ok(resp) = client.get(dl_url).header("User-Agent", "NOXEN/0.1.0").send().await {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if fs::write(&dest, &bytes).is_ok() {
+                            let (name, icon_url) = fetch_modrinth_project_meta(client, &dep_pid)
+                                .await
+                                .unwrap_or_else(|| (filename.to_string(), None));
+                            installed.push(InstalledDepNotice {
+                                name,
+                                icon_url,
+                                file_name: filename.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if depth < 2 {
+            if let Some(sub_deps) = ver_json["dependencies"].as_array() {
+                for sd in sub_deps {
+                    if sd["dependency_type"].as_str() == Some("required") {
+                        let spid = sd["project_id"].as_str().map(String::from);
+                        let svid = sd["version_id"].as_str().map(String::from);
+                        if spid.is_some() || svid.is_some() {
+                            queue.push_back((spid, svid, depth + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    installed
+}
+
+async fn fetch_cf_project_meta(
+    client: &reqwest::Client,
+    api_key: &Option<String>,
+    project_id: &str,
+) -> Option<(String, Option<String>)> {
+    let url = format!("{}/mods/{}", cf_base_url(api_key), project_id);
+    let data: serde_json::Value = cf_apply_auth(client.get(&url), api_key)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let mod_obj = &data["data"];
+    let name = mod_obj["name"].as_str()?.to_string();
+    let icon = mod_obj["logo"]["thumbnailUrl"]
+        .as_str()
+        .or_else(|| mod_obj["logo"]["url"].as_str())
+        .map(String::from);
+    Some((name, icon))
+}
+
+async fn resolve_and_install_cf_deps(
+    client: &reqwest::Client,
+    api_key: &Option<String>,
+    root_mod_id: &str,
+    root_file_data: &serde_json::Value,
+    loader: &str,
+    mc_version: &str,
+    target_dir: &Path,
+) -> Vec<InstalledDepNotice> {
+    use std::collections::{HashSet, VecDeque};
+
+    let mut installed = Vec::new();
+    let mut visited = HashSet::new();
+    visited.insert(root_mod_id.to_string());
+
+    let loader_id: u32 = match loader.to_ascii_lowercase().as_str() {
+        "forge" => 1,
+        "fabric" => 4,
+        "quilt" => 5,
+        "neoforge" => 6,
+        _ => 0,
+    };
+
+    let mut queue: VecDeque<(String, u8)> = VecDeque::new();
+    if let Some(deps) = root_file_data["dependencies"].as_array() {
+        for d in deps {
+            if d["relationType"].as_u64() == Some(3) {
+                if let Some(mid) = d["modId"].as_u64() {
+                    queue.push_back((mid.to_string(), 0));
+                }
+            }
+        }
+    }
+
+    while let Some((dep_id, depth)) = queue.pop_front() {
+        if installed.len() >= 20 || depth > 2 || !visited.insert(dep_id.clone()) {
+            continue;
+        }
+
+        let files_url = if loader_id > 0 {
+            format!(
+                "{}/mods/{}/files?gameVersion={}&modLoaderType={}&pageSize=10",
+                cf_base_url(api_key),
+                dep_id,
+                mc_version,
+                loader_id
+            )
+        } else {
+            format!(
+                "{}/mods/{}/files?gameVersion={}&pageSize=10",
+                cf_base_url(api_key),
+                dep_id,
+                mc_version
+            )
+        };
+
+        let files_resp: serde_json::Value = match cf_apply_auth(client.get(&files_url), api_key).send().await {
+            Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+            _ => continue,
+        };
+
+        let file_data = match files_resp["data"].as_array().and_then(|a| a.first()) {
+            Some(f) => f.clone(),
+            None => continue,
+        };
+
+        let filename = match file_data["fileName"].as_str() {
+            Some(n) if !n.contains('/') && !n.contains('\\') && n.to_ascii_lowercase().ends_with(".jar") => n.to_string(),
+            _ => continue,
+        };
+        let fid_num = match file_data["id"].as_u64() {
+            Some(id) => id,
+            None => continue,
+        };
+        let dl_url = file_data["downloadUrl"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| cf_fallback_cdn_url(fid_num, &filename));
+
+        let dest = target_dir.join(&filename);
+        let disabled_dest = target_dir.join(format!("{filename}.disabled"));
+        if !dest.exists() && !disabled_dest.exists() {
+            if let Ok(resp) = client.get(&dl_url).header("User-Agent", "NOXEN/0.1.0").send().await {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if fs::write(&dest, &bytes).is_ok() {
+                            let (name, icon_url) = fetch_cf_project_meta(client, api_key, &dep_id)
+                                .await
+                                .unwrap_or_else(|| (filename.clone(), None));
+                            installed.push(InstalledDepNotice {
+                                name,
+                                icon_url,
+                                file_name: filename,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if depth < 2 {
+            if let Some(sub_deps) = file_data["dependencies"].as_array() {
+                for sd in sub_deps {
+                    if sd["relationType"].as_u64() == Some(3) {
+                        if let Some(mid) = sd["modId"].as_u64() {
+                            queue.push_back((mid.to_string(), depth + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    installed
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppUpdateInfo {
+    current_version: String,
+    latest_version: String,
+    release_name: String,
+    notes: String,
+    download_url: String,
+    asset_name: String,
+    asset_size_mb: f64,
+    is_direct_binary: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppUpdateProgress {
+    stage: String,
+    percent: u8,
+    downloaded_mb: f64,
+    total_mb: f64,
+}
+
+fn parse_semver_tuple(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    let main = clean.split('-').next().unwrap_or(clean);
+    let mut parts = main.split('.').filter_map(|p| p.parse::<u32>().ok());
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+async fn check_app_update() -> Result<Option<AppUpdateInfo>, String> {
+    let current_ver = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::new();
+    let resp = client
+        .get("https://api.github.com/repos/NotGerooo/noxen/releases/latest")
+        .header("User-Agent", "NOXEN/0.1.0")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo consultar actualizaciones: {e}"))?;
+
+    if resp.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("GitHub respondió con estado {}", resp.status()));
+    }
+
+    let release: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let tag = release["tag_name"].as_str().unwrap_or("").trim();
+    if tag.is_empty() {
+        return Ok(None);
+    }
+
+    if parse_semver_tuple(tag) <= parse_semver_tuple(&current_ver) {
+        return Ok(None);
+    }
+
+    let assets = match release["assets"].as_array() {
+        Some(a) => a,
+        None => return Ok(None),
+    };
+
+    let chosen = assets
+        .iter()
+        .find(|a| a["name"].as_str().map(|n| n.eq_ignore_ascii_case("noxen.exe")).unwrap_or(false))
+        .or_else(|| {
+            assets.iter().find(|a| {
+                a["name"]
+                    .as_str()
+                    .map(|n| n.to_ascii_lowercase().ends_with(".exe"))
+                    .unwrap_or(false)
+            })
+        });
+
+    let asset = match chosen {
+        Some(a) => a,
+        None => return Ok(None),
+    };
+
+    let asset_name = asset["name"].as_str().unwrap_or("noxen.exe").to_string();
+    let download_url = asset["browser_download_url"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if download_url.is_empty() {
+        return Ok(None);
+    }
+
+    let size_bytes = asset["size"].as_u64().unwrap_or(0);
+    let size_mb = ((size_bytes as f64) / (1024.0 * 1024.0) * 10.0).round() / 10.0;
+    let is_direct_binary = asset_name.eq_ignore_ascii_case("noxen.exe");
+
+    Ok(Some(AppUpdateInfo {
+        current_version: current_ver,
+        latest_version: tag.trim_start_matches(|c| c == 'v' || c == 'V').to_string(),
+        release_name: release["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(tag)
+            .to_string(),
+        notes: release["body"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Mejoras de rendimiento, correcciones y nuevas funciones.")
+            .to_string(),
+        download_url,
+        asset_name,
+        asset_size_mb: size_mb,
+        is_direct_binary,
+    }))
+}
+
+#[tauri::command]
+async fn download_and_apply_update(
+    download_url: String,
+    asset_name: String,
+    is_direct_binary: bool,
+    app: AppHandle,
+) -> Result<(), String> {
+    if !download_url.starts_with("https://") {
+        return Err("URL de actualización inválida".into());
+    }
+
+    let _ = app.emit(
+        "app-update-progress",
+        AppUpdateProgress {
+            stage: "Conectando con GitHub...".into(),
+            percent: 2,
+            downloaded_mb: 0.0,
+            total_mb: 0.0,
+        },
+    );
+
+    let client = reqwest::Client::new();
+    let mut resp = client
+        .get(&download_url)
+        .header("User-Agent", "NOXEN/0.1.0")
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando actualización: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Error HTTP descargando actualización: {e}"))?;
+
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let total_mb = ((total_bytes as f64) / (1024.0 * 1024.0) * 10.0).round() / 10.0;
+
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_dir = current_exe.parent().unwrap_or_else(|| Path::new("."));
+
+    let target_temp_file = if is_direct_binary {
+        exe_dir.join("noxen.exe.update")
+    } else {
+        std::env::temp_dir().join(format!("Noxen-Update-{}", asset_name))
+    };
+
+        let (mut file_handle, actual_temp_path) = match fs::File::create(&target_temp_file) {
+        Ok(f) => (f, target_temp_file),
+        Err(_) => {
+            let fb = std::env::temp_dir().join("noxen-update.exe");
+            let f = fs::File::create(&fb).map_err(|e| format!("No se pudo guardar actualización: {e}"))?;
+            (f, fb)
+        }
+    };
+        let mut downloaded: u64 = 0;
+    let mut last_pct: u8 = 0;
+
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Error leyendo descarga: {e}"))? {
+        use std::io::Write;
+        file_handle.write_all(&chunk).map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+
+        let pct = if total_bytes > 0 {
+            (((downloaded as f64 / total_bytes as f64) * 95.0) as u8).clamp(3, 95)
+        } else {
+            50
+        };
+        if pct > last_pct {
+            last_pct = pct;
+            let dl_mb = ((downloaded as f64) / (1024.0 * 1024.0) * 10.0).round() / 10.0;
+            let _ = app.emit(
+                "app-update-progress",
+                AppUpdateProgress {
+                    stage: "Descargando nueva versión...".into(),
+                    percent: pct,
+                    downloaded_mb: dl_mb,
+                    total_mb,
+                },
+            );
+        }
+    }
+    drop(file_handle);
+
+    let _ = app.emit(
+        "app-update-progress",
+        AppUpdateProgress {
+            stage: "Aplicando actualización y reiniciando...".into(),
+            percent: 100,
+            downloaded_mb: total_mb,
+            total_mb,
+        },
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if is_direct_binary {
+            let script = format!(
+                "/C ping 127.0.0.1 -n 2 > nul & move /y \"{}\" \"{}\" & start \"\" \"{}\"",
+                actual_temp_path.display(),
+                current_exe.display(),
+                current_exe.display()
+            );
+            Command::new("cmd")
+                .raw_arg(script)
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("Error aplicando actualización: {e}"))?;
+        } else {
+            Command::new(&actual_temp_path)
+                .spawn()
+                .map_err(|e| format!("Error iniciando instalador de actualización: {e}"))?;
+        }
+    }
+
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("URL no permitida".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&url).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(&url).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -4537,7 +5575,12 @@ pub fn run() {
             open_instance_folder_in_explorer,
             pick_java_executable,
             get_instance_options_status,
-            copy_instance_options_txt
+            copy_instance_options_txt,
+            is_uninstaller_available,
+            launch_uninstaller,
+            check_app_update,
+            download_and_apply_update,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import NoxenLogo from "./NoxenLogo";
+import type { AppUpdateInfo } from "./UpdateModal";
 import {
   Bell,
   Check,
@@ -68,6 +69,7 @@ interface SettingsModalProps {
   onChangeUsername: (name: string) => void;
   onClose: () => void;
   onToast: (message: string) => void;
+  onUpdateFound?: (update: AppUpdateInfo) => void;
 }
 
 const TABS: { id: SettingsTab; label: string; subtitle: string; icon: typeof Settings }[] = [
@@ -85,7 +87,8 @@ export default function SettingsModal({
   username,
   onChangeUsername,
   onClose,
-  onToast
+  onToast,
+  onUpdateFound
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>("appearance");
   const [ui, setUi] = useState<UiSettings>(() => loadUiSettings());
@@ -98,6 +101,22 @@ export default function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [uninstallerAvailable, setUninstallerAvailable] = useState(false);
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
+
+  useEffect(() => {
+    invoke<boolean>("is_uninstaller_available")
+      .then(setUninstallerAvailable)
+      .catch(() => setUninstallerAvailable(false));
+  }, []);
+
+  const handleUninstallApp = async () => {
+    try {
+      await invoke("launch_uninstaller");
+    } catch (err) {
+      onToast(String(err));
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -237,12 +256,13 @@ export default function SettingsModal({
     if (checkingUpdate) return;
     setCheckingUpdate(true);
     try {
-      const res = await fetch("https://api.github.com/repos/NotGerooo/noxen/commits/main");
-      if (!res.ok) throw new Error("No se pudo conectar con GitHub");
-      const data = await res.json();
-      const sha = String(data?.sha || "").slice(0, 7);
-      const msg = String(data?.commit?.message || "").split("\n")[0];
-      onToast(sha ? `Último commit en main (${sha}): ${msg}` : "Estás conectado al repositorio oficial");
+      const upd = await invoke<AppUpdateInfo | null>("check_app_update");
+      if (upd) {
+        onClose();
+        onUpdateFound?.(upd);
+      } else {
+        onToast("Ya tienes la última versión de Noxen instalada");
+      }
     } catch {
       onToast("No se pudo consultar GitHub en este momento");
     } finally {
@@ -281,7 +301,7 @@ export default function SettingsModal({
           </nav>
 
           <div className="sk-modal-sysinfo">
-            <span>Noxen 0.1.0 Beta</span>
+            <span>Noxen 0.1.1 Beta</span>
             <span>Windows 11</span>
           </div>
         </aside>
@@ -914,6 +934,7 @@ export default function SettingsModal({
             )}
 
             {tab === "about" && (
+              <>
               <div className="sk-group-card">
                 <div className="sk-setting-row">
                   <div className="sk-inline-controls">
@@ -921,7 +942,7 @@ export default function SettingsModal({
                       <NoxenLogo size={36} variant="badge" />
                     </div>
                     <div className="sk-setting-copy">
-                      <strong>Noxen Launcher 0.1.0 Beta</strong>
+                      <strong>Noxen Launcher 0.1.1 Beta</strong>
                       <span>Construido con Tauri v2 + React 19 + TypeScript</span>
                     </div>
                   </div>
@@ -942,6 +963,55 @@ export default function SettingsModal({
                   <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>Activo</span>
                 </div>
               </div>
+
+                <div className="sk-group-card" style={{ borderColor: "rgba(239, 68, 68, 0.25)" }}>
+                  <div className="sk-setting-row">
+                    <div className="sk-setting-copy">
+                      <strong>Desinstalar Noxen</strong>
+                      <span>
+                        {uninstallerAvailable
+                          ? "Elimina el programa, los accesos directos en Inicio/Escritorio y su registro en Windows"
+                          : "Disponible cuando Noxen está instalado mediante Noxen-Setup.exe"}
+                      </span>
+                    </div>
+
+                    {!confirmUninstall ? (
+                      <button
+                        className="sk-btn-secondary"
+                        style={{
+                          borderColor: "rgba(239, 68, 68, 0.35)",
+                          color: "#f87171",
+                          background: "rgba(239, 68, 68, 0.1)"
+                        }}
+                        disabled={!uninstallerAvailable}
+                        onClick={() => setConfirmUninstall(true)}
+                      >
+                        <Trash2 size={14} /> Desinstalar
+                      </button>
+                    ) : (
+                      <div className="sk-inline-controls">
+                        <button
+                          className="sk-btn-secondary"
+                          onClick={() => setConfirmUninstall(false)}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          className="sk-btn-secondary"
+                          style={{
+                            borderColor: "#ef4444",
+                            background: "#dc2626",
+                            color: "#ffffff"
+                          }}
+                          onClick={() => void handleUninstallApp()}
+                        >
+                          Confirmar desinstalación
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
             )}
           </div>
 
