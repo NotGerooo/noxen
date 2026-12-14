@@ -110,6 +110,10 @@ Copy-Item "src-tauri\target\release\noxen-setup.exe" "..\Noxen-Setup.exe" -Force
    - Cualquier invocación a procesos Win32 (`Command::new`) para comandos auxiliares (`where.exe`, `java -version`, hooks, apertura de URLs o Minecraft) **debe** incluir `command.creation_flags(0x08000000)` bajo `#[cfg(target_os = "windows")]` para impedir consolas negras en pantalla.
    - La gestión de Java no debe asumir que el usuario tiene el JRE instalado en el sistema: debe recurrir a `ensure_java_for_mc` para auto-descargar Eclipse Adoptium si falta la versión requerida (8, 17 o 21).
 
+9. **AUTO-CAPTURA DE ERRORES AL PORTAPAPELES Y REGLA DE NO REGRESIÓN**
+   - Todo comando o script de compilación (`npm run tauri build`, `cargo build`, etc.) debe capturar automáticamente la salida de error en caso de fallo y guardarla directo en el portapapeles mediante `Set-Clipboard`, notificando al usuario que solo debe presionar `Ctrl + V` para pegarlo.
+   - La IA receptora tiene la **obligación estricta** de analizar a profundidad la causa raíz del diagnóstico del compilador (tipos, préstamos, imports, macros o sintaxis), verificar el contexto completo y proveer una solución integral y definitiva. Queda prohibido aplicar parches provisionales o suposiciones que generen errores en cascada.
+
 8. **AUTO-PUSH EXCLUSIVO TRAS COMPILACIÓN EXITOSA**
    - Cada vez que un comando modifique y compile código exitosamente (`npm run tauri build` con código de salida 0), debe incluir al final la sincronización automática a GitHub (`git add`, `git commit` y `git push origin main`).
    - Si la compilación falla con cualquier error, **queda terminantemente prohibido subir cambios a Git**, garantizando que el repositorio remoto contenga únicamente código probado y funcional.
