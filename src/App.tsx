@@ -148,6 +148,7 @@ function App() {
   const [launchStatus, setLaunchStatus] = useState<InstanceLaunchStatus | null>(null);
   const [playtimeStats, setPlaytimeStats] = useState<PlaytimeStats>({ daily_secs: {}, sessions: [] });
   const [quickTip, setQuickTip] = useState<{ label: string; top: number; left: number } | null>(null);
+  const [uiTip, setUiTip] = useState<{ text: string; left: number; top: number; side: "top" | "bottom"; arrowX: number; wrap: boolean } | null>(null);
   const [layoutMode, setLayoutMode] = useState<"modern" | "classic">(() => loadUiSettings().layoutMode);
   const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
   const [toast, setToast] = useState<string | null>(null);
@@ -209,6 +210,111 @@ function App() {
         .catch(() => {});
     }, 500);
     return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    let activeEl: HTMLElement | null = null;
+    let showTimer: number | undefined;
+    let mutObs: MutationObserver | null = null;
+    let measureCtx: CanvasRenderingContext2D | null = null;
+
+    const measureWidth = (txt: string, wrap: boolean): number => {
+      if (wrap) return 280;
+      if (!measureCtx) {
+        measureCtx = document.createElement("canvas").getContext("2d");
+        if (measureCtx) measureCtx.font = "600 11.5px DM Sans, sans-serif";
+      }
+      const w = measureCtx ? measureCtx.measureText(txt).width : txt.length * 6.8;
+      return Math.min(300, Math.max(44, Math.ceil(w) + 26));
+    };
+
+    const syncTitleAttr = (el: HTMLElement): string => {
+      if (el.tagName.toLowerCase() === "title") return "";
+      const raw = el.getAttribute("title");
+      if (raw !== null) {
+        if (raw.trim()) {
+          el.setAttribute("data-nx-tip", raw);
+          if (!el.hasAttribute("aria-label")) el.setAttribute("aria-label", raw);
+        } else {
+          el.removeAttribute("data-nx-tip");
+        }
+        el.removeAttribute("title");
+      }
+      return el.getAttribute("data-nx-tip") || "";
+    };
+
+    const positionAndShow = (el: HTMLElement, text: string) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+      const side: "top" | "bottom" = rect.top < 54 ? "bottom" : "top";
+      const top = side === "top" ? rect.top - 9 : rect.bottom + 9;
+      const wrap = text.length > 44;
+      const approxW = measureWidth(text, wrap);
+      const centerX = rect.left + rect.width / 2;
+      const left = Math.max(10, Math.min(window.innerWidth - approxW - 10, centerX - approxW / 2));
+      const arrowX = Math.max(12, Math.min(approxW - 12, centerX - left));
+      setUiTip({ text, left, top, side, arrowX, wrap });
+    };
+
+    const clearTip = () => {
+      activeEl = null;
+      window.clearTimeout(showTimer);
+      mutObs?.disconnect();
+      mutObs = null;
+      setUiTip(null);
+    };
+
+    const onMouseOver = (e: MouseEvent) => {
+      const rawTarget = e.target;
+      if (!(rawTarget instanceof Element)) return;
+      const el = rawTarget.closest("[title], [data-nx-tip]") as HTMLElement | null;
+      if (!el || el.hasAttribute("data-tooltip") || el.closest("[data-tooltip]") || el.tagName.toLowerCase() === "title") return;
+      const text = syncTitleAttr(el);
+      if (!text.trim()) return;
+      if (activeEl === el) return;
+      activeEl = el;
+      window.clearTimeout(showTimer);
+      mutObs?.disconnect();
+      mutObs = new MutationObserver(() => {
+        if (!activeEl) return;
+        const updated = syncTitleAttr(activeEl);
+        if (!updated.trim()) setUiTip(null);
+        else positionAndShow(activeEl, updated);
+      });
+      mutObs.observe(el, { attributes: true, attributeFilter: ["title"] });
+      showTimer = window.setTimeout(() => {
+        if (activeEl === el && document.body.contains(el)) positionAndShow(el, text);
+      }, 210);
+    };
+
+    const onMouseOut = (e: MouseEvent) => {
+      if (!activeEl) return;
+      const related = e.relatedTarget;
+      if (related instanceof Node && activeEl.contains(related)) return;
+      const still = related instanceof Element ? related.closest("[title], [data-nx-tip]") : null;
+      if (still === activeEl) return;
+      clearTip();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearTip();
+    };
+
+    document.addEventListener("mouseover", onMouseOver, true);
+    document.addEventListener("mouseout", onMouseOut, true);
+    document.addEventListener("mousedown", clearTip, true);
+    document.addEventListener("scroll", clearTip, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", clearTip);
+    return () => {
+      clearTip();
+      document.removeEventListener("mouseover", onMouseOver, true);
+      document.removeEventListener("mouseout", onMouseOut, true);
+      document.removeEventListener("mousedown", clearTip, true);
+      document.removeEventListener("scroll", clearTip, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", clearTip);
+    };
   }, []);
 
   useEffect(() => {
@@ -908,6 +1014,16 @@ function App() {
           style={{ top: quickTip.top, left: quickTip.left }}
         >
           {quickTip.label}
+        </div>
+      )}
+
+      {uiTip && (
+        <div
+          className={`sk-global-tooltip ${uiTip.side}${uiTip.wrap ? " wrap" : ""}`}
+          style={{ left: uiTip.left, top: uiTip.top }}
+        >
+          <span className="sk-global-tooltip-arrow" style={{ left: uiTip.arrowX }} />
+          {uiTip.text}
         </div>
       )}
 
