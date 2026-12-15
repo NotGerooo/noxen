@@ -24,6 +24,7 @@ import {
   ChevronUp,
   GripVertical,
   Image,
+  Keyboard,
   Layers,
   LayoutGrid,
   List,
@@ -56,6 +57,7 @@ import InstanceSettingsModal, {
   MinecraftVersion
 } from "./InstanceSettingsModal";
 import InstanceTabsContent from "./InstanceTabsContent";
+import KeybindsPanel from "./KeybindsPanel";
 import {
   getPresetMeta,
   loadCustomIcons,
@@ -395,6 +397,7 @@ export default function InstancesPage({
   const [contentSearch, setContentSearch] = useState("");
   const [contentTypeFilter, setContentTypeFilter] =
     useState<InstalledContentItem["type"]>("mod");
+  const [showKeybinds, setShowKeybinds] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
 
@@ -496,6 +499,7 @@ export default function InstancesPage({
       setActiveInstanceId(requestedInstanceId);
       setInstanceTab(tabPrefs.favorite);
       setBrowsingStore(false);
+      setShowKeybinds(false);
       setMoreMenuOpen(false);
       setTabsPopoverOpen(false);
     }
@@ -2180,17 +2184,33 @@ export default function InstancesPage({
                     <button
                       key={typeKey}
                       type="button"
-                      className={`sk-subpill ${contentTypeFilter === typeKey ? "active" : ""}`}
-                      onClick={() => setContentTypeFilter(typeKey)}
+                      className={`sk-subpill ${!showKeybinds && contentTypeFilter === typeKey ? "active" : ""}`}
+                      onClick={() => {
+                        setShowKeybinds(false);
+                        setContentTypeFilter(typeKey);
+                      }}
                     >
                       <Icon size={13} />
                       <span>{label}</span>
                       {badge > 0 && <small>{badge}</small>}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className={`sk-subpill ${showKeybinds ? "active" : ""}`}
+                    onClick={() => {
+                      setShowKeybinds(true);
+                      setSelectMode(false);
+                      setSelectedItemIds([]);
+                    }}
+                  >
+                    <Keyboard size={13} />
+                    <span>Keybinds</span>
+                  </button>
                 </div>
               </div>
 
+              {!showKeybinds && (
               <div className="sk-content-controls">
                 {selectMode && selectedItemIds.length > 0 && (
                   <button
@@ -2260,8 +2280,13 @@ export default function InstancesPage({
                   <Plus size={14} /> Añadir
                 </button>
               </div>
+              )}
             </div>
 
+            {showKeybinds ? (
+              <KeybindsPanel instance={activeInstance} onToast={onToast} />
+            ) : (
+              <>
             {isModpackInst && modpackUpdate && (
               <div className="sk-compat-banner modpack">
                 <div className="sk-compat-banner-left">
@@ -2546,6 +2571,8 @@ export default function InstancesPage({
                 </div>
               )}
             </div>
+              </>
+            )}
           </>
         )}
 

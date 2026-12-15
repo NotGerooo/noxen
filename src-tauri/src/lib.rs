@@ -5183,6 +5183,123 @@ fn copy_instance_options_txt(source_id: String, target_id: String, app: AppHandl
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct KeybindEntry {
+    key_id: String,
+    code: String,
+    #[serde(default)]
+    modifier: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InstanceKeybindsPayload {
+    options_exists: bool,
+    entries: Vec<KeybindEntry>,
+}
+
+#[tauri::command]
+fn read_instance_keybinds(instance_id: String, app: AppHandle) -> Result<InstanceKeybindsPayload, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let game_dir = instance_game_directory(&root.join(".minecraft"), &instance_id)?;
+    let options_path = game_dir.join("options.txt");
+    if !options_path.is_file() {
+        return Ok(InstanceKeybindsPayload {
+            options_exists: false,
+            entries: Vec::new(),
+        });
+    }
+    let raw = fs::read_to_string(&options_path).map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("key_") {
+            continue;
+        }
+        let Some((left, right)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key_id = left.trim_start_matches("key_").trim().to_string();
+        if key_id.is_empty() {
+            continue;
+        }
+        let val = right.trim();
+        let (code, modifier) = if let Some((c, m)) = val.rsplit_once(':') {
+            let m_up = m.trim().to_ascii_uppercase();
+            if matches!(m_up.as_str(), "CONTROL" | "SHIFT" | "ALT" | "NONE") {
+                let mod_opt = if m_up == "NONE" { None } else { Some(m_up) };
+                (c.trim().to_string(), mod_opt)
+            } else {
+                (val.to_string(), None)
+            }
+        } else {
+            (val.to_string(), None)
+        };
+        entries.push(KeybindEntry { key_id, code, modifier });
+    }
+    Ok(InstanceKeybindsPayload {
+        options_exists: true,
+        entries,
+    })
+}
+
+#[tauri::command]
+fn save_instance_keybinds(
+    instance_id: String,
+    entries: Vec<KeybindEntry>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let game_dir = instance_game_directory(&root.join(".minecraft"), &instance_id)?;
+    fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
+    let options_path = game_dir.join("options.txt");
+
+    let mut desired: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut order_keys: Vec<String> = Vec::new();
+    for e in entries {
+        let formatted = match e.modifier.as_deref().map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("NONE")) {
+            Some(m) => format!("{}:{}", e.code.trim(), m.to_ascii_uppercase()),
+            None => e.code.trim().to_string(),
+        };
+        let full_key = format!("key_{}", e.key_id.trim());
+        if !desired.contains_key(&full_key) {
+            order_keys.push(full_key.clone());
+        }
+        desired.insert(full_key, formatted);
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    if options_path.is_file() {
+        let raw = fs::read_to_string(&options_path).map_err(|e| e.to_string())?;
+        for line in raw.lines() {
+            if let Some((left, _)) = line.split_once(':') {
+                let k = left.trim();
+                if let Some(val) = desired.get(k) {
+                    out_lines.push(format!("{k}:{val}"));
+                    seen.insert(k.to_string());
+                    continue;
+                }
+            }
+            out_lines.push(line.to_string());
+        }
+    }
+
+    for k in order_keys {
+        if !seen.contains(&k) {
+            if let Some(val) = desired.get(&k) {
+                out_lines.push(format!("{k}:{val}"));
+            }
+        }
+    }
+
+    let mut final_text = out_lines.join("\n");
+    if !final_text.is_empty() {
+        final_text.push('\n');
+    }
+    fs::write(&options_path, final_text).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn is_uninstaller_available() -> bool {
     if let Ok(exe) = std::env::current_exe() {
@@ -5861,7 +5978,9 @@ pub fn run() {
             check_app_update,
             download_and_apply_update,
             open_external_url,
-            get_playtime_stats
+            get_playtime_stats,
+            read_instance_keybinds,
+            save_instance_keybinds
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
