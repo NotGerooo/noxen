@@ -26,11 +26,11 @@ html[data-sk-theme="dark"] {
 }
 
 html[data-sk-theme="light"] {
-  --nx-bg: #eef0f6;
-  --nx-surface: #f7f8fc;
+  --nx-bg: #dce5f2;
+  --nx-surface: #eef3fa;
   --nx-panel: #ffffff;
   --nx-card: #ffffff;
-  --nx-card-hover: #f3f5fa;
+  --nx-card-hover: #f3f6fb;
   --nx-border: rgba(15, 23, 42, 0.09);
   --nx-border-strong: rgba(15, 23, 42, 0.18);
   --nx-text: #11131a;
@@ -39,9 +39,13 @@ html[data-sk-theme="light"] {
 }
 
 html[data-sk-theme="light"] .sk-header,
-html[data-sk-theme="light"] .sk-left-rail,
 html[data-sk-theme="light"] .sk-right-rail {
-  background: rgba(247, 248, 252, 0.88);
+  background: transparent;
+}
+
+html[data-sk-theme="light"] .sk-left-rail {
+  background: rgba(255, 255, 255, 0.54);
+  backdrop-filter: blur(22px) saturate(150%);
 }
 
 html[data-sk-theme="light"] .sk-home-header h1,
