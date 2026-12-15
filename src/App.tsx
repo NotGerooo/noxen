@@ -201,6 +201,11 @@ function App() {
       if (crashed && code !== null && code !== 0) {
         showToast(`La instancia cerró con error (código ${code})`, true);
       }
+      const curUi = loadUiSettings();
+      if (curUi.launchBehavior === "hide" || curUi.launchBehavior === "minimize") {
+        const win = getCurrentWindow();
+        void win.unminimize().then(() => win.show()).then(() => win.setFocus()).catch(() => {});
+      }
       refreshPlaytimeAndInstances();
       window.dispatchEvent(new CustomEvent("noxen-playtime-updated"));
     }).then(fn => { if (active) unlisteners.push(fn); else fn(); });

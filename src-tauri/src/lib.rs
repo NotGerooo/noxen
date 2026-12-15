@@ -1968,6 +1968,11 @@ async fn launch_instance(
                 "playTimeSecs": recorded_secs
             }),
         );
+        if let Some(win) = tauri::Manager::get_webview_window(&app_handle, "main") {
+            if !win.is_visible().unwrap_or(true) {
+                show_main_window(&app_handle);
+            }
+        }
         if recorded_secs > 0 {
             let _ = app_handle.emit("playtime-updated", ());
         }
@@ -6224,10 +6229,53 @@ fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = tauri::Manager::get_webview_window(app, "main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            use tauri::{
+                menu::{Menu, MenuItem, PredefinedMenuItem},
+                tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+            };
+            let open_item = MenuItem::with_id(app, "open", "Abrir NOXEN", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &sep, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("noxen-tray")
+                .tooltip("NOXEN Launcher")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_mod_folders,
             save_mod_folders,
