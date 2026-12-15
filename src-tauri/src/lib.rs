@@ -5807,6 +5807,7 @@ struct AppUpdateInfo {
     asset_name: String,
     asset_size_mb: f64,
     is_direct_binary: bool,
+    sha256_url: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -5892,6 +5893,8 @@ async fn check_app_update() -> Result<Option<AppUpdateInfo>, String> {
     let size_bytes = asset["size"].as_u64().unwrap_or(0);
     let size_mb = ((size_bytes as f64) / (1024.0 * 1024.0) * 10.0).round() / 10.0;
     let is_direct_binary = asset_name.eq_ignore_ascii_case("noxen.exe");
+    let want_sha = format!("{}.sha256", asset_name.to_ascii_lowercase());
+    let sha256_url = assets.iter().find(|a| a["name"].as_str().map(|n| n.to_ascii_lowercase() == want_sha).unwrap_or(false)).and_then(|a| a["browser_download_url"].as_str()).map(String::from);
 
     Ok(Some(AppUpdateInfo {
         current_version: current_ver,
@@ -5910,6 +5913,7 @@ async fn check_app_update() -> Result<Option<AppUpdateInfo>, String> {
         asset_name,
         asset_size_mb: size_mb,
         is_direct_binary,
+        sha256_url,
     }))
 }
 
@@ -5918,6 +5922,7 @@ async fn download_and_apply_update(
     download_url: String,
     asset_name: String,
     is_direct_binary: bool,
+    sha256_url: Option<String>,
     app: AppHandle,
 ) -> Result<(), String> {
     if !download_url.starts_with("https://") {
@@ -5935,6 +5940,7 @@ async fn download_and_apply_update(
     );
 
     let client = reqwest::Client::new();
+    let sha_url = sha256_url.filter(|u| u.starts_with("https://")).ok_or("Esta version no publica su SHA-256 (archivo .sha256 en el release). Actualizacion bloqueada por seguridad.")?;
     let mut resp = client
         .get(&download_url)
         .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
@@ -5964,12 +5970,13 @@ async fn download_and_apply_update(
             (f, fb)
         }
     };
-        let mut downloaded: u64 = 0;
+        let mut downloaded: u64 = 0; let mut sha = <sha2::Sha256 as sha2::Digest>::new();
     let mut last_pct: u8 = 0;
 
     while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Error leyendo descarga: {e}"))? {
         use std::io::Write;
         file_handle.write_all(&chunk).map_err(|e| e.to_string())?;
+        sha2::Digest::update(&mut sha, &chunk);
         downloaded += chunk.len() as u64;
 
         let pct = if total_bytes > 0 {
@@ -5992,6 +5999,13 @@ async fn download_and_apply_update(
         }
     }
     drop(file_handle);
+    let got_sha = format!("{:x}", sha2::Digest::finalize(sha));
+    let want_txt = client.get(&sha_url).header("User-Agent", "NOXEN").send().await.map_err(|e| format!("No se pudo obtener el SHA-256: {e}"))?.error_for_status().map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let want_sha = want_txt.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    if want_sha.len() != 64 || got_sha != want_sha {
+        let _ = fs::remove_file(&actual_temp_path);
+        return Err("La verificacion SHA-256 de la actualizacion fallo. Se cancelo por seguridad.".into());
+    }
 
     let _ = app.emit(
         "app-update-progress",

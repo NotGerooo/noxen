@@ -13,6 +13,7 @@ export interface AppUpdateInfo {
   assetName: string;
   assetSizeMb: number;
   isDirectBinary: boolean;
+  sha256Url?: string | null;
 }
 
 interface UpdateProgress {
@@ -60,7 +61,8 @@ export default function UpdateModal({
       await invoke("download_and_apply_update", {
         downloadUrl: update.downloadUrl,
         assetName: update.assetName,
-        isDirectBinary: update.isDirectBinary
+        isDirectBinary: update.isDirectBinary,
+        sha256Url: update.sha256Url ?? null
       });
     } catch (err) {
       setError(String(err));
