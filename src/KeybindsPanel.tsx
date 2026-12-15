@@ -5,7 +5,6 @@ import {
   Check,
   Keyboard,
   Layers,
-  Mouse,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -568,20 +567,6 @@ export default function KeybindsPanel({
     return allActions.filter(a => !q || a.label.toLowerCase().includes(q) || a.keyId.toLowerCase().includes(q));
   }, [allActions, assignQuery]);
 
-  const handleVirtualKeyClick = (code: string) => {
-    if (listeningKeyId) {
-      const targetId = listeningKeyId;
-      setListeningKeyId(null);
-      setSelectedKeyCode(code);
-      assignKeyToAction(targetId, code, null);
-      return;
-    }
-    if (subTab === "combos") {
-      setComboKeyCode(code);
-    }
-    setSelectedKeyCode(code);
-  };
-
   if (loading) {
     return (
       <div className="nx-empty-library">
@@ -600,7 +585,7 @@ export default function KeybindsPanel({
             onClick={() => setSubTab("keyboard")}
           >
             <Keyboard size={13} />
-            <span>Teclado dinámico</span>
+            <span>Teclas</span>
           </button>
           <button
             type="button"
@@ -637,7 +622,7 @@ export default function KeybindsPanel({
       {listeningKeyId && (
         <div className="sk-kb-listen-banner">
           <span>
-            Presiona cualquier tecla física o haz clic en el teclado dinámico para asignar:{" "}
+            Presiona cualquier tecla física para asignar:{" "}
             <strong>{allActions.find(a => a.keyId === listeningKeyId)?.label ?? listeningKeyId}</strong>
           </span>
           <div className="sk-inline-controls">
@@ -658,75 +643,6 @@ export default function KeybindsPanel({
           </div>
         </div>
       )}
-
-      <div className="sk-kb-board-card">
-        <div className="sk-kb-board">
-          {KEYBOARD_ROWS.map((row, rIdx) => (
-            <div key={rIdx} className="sk-kb-row">
-              {row.map(keyDef => {
-                const assigned = actionsByKeyCode[keyDef.code] ?? [];
-                const isSelected = subTab === "combos"
-                  ? comboKeyCode === keyDef.code
-                  : selectedKeyCode === keyDef.code;
-                const isComboMod =
-                  subTab === "combos" &&
-                  ((comboMod === "CONTROL" && (keyDef.code === "key.keyboard.left.control" || keyDef.code === "key.keyboard.right.control")) ||
-                    (comboMod === "SHIFT" && (keyDef.code === "key.keyboard.left.shift" || keyDef.code === "key.keyboard.right.shift")) ||
-                    (comboMod === "ALT" && (keyDef.code === "key.keyboard.left.alt" || keyDef.code === "key.keyboard.right.alt")));
-                const hasConflict =
-                  assigned.filter(x => !x.modifier).length > 1 ||
-                  assigned.some((x, idx, arr) =>
-                    arr.findIndex(y => (y.modifier ?? "") === (x.modifier ?? "")) !== idx
-                  );
-                const primaryLabel = assigned[0]?.action.label ?? "";
-                return (
-                  <button
-                    key={keyDef.code}
-                    type="button"
-                    className={`sk-kb-key ${assigned.length > 0 ? "assigned" : ""} ${isSelected ? "selected" : ""} ${hasConflict ? "conflict" : ""} ${isComboMod ? "combo-mod" : ""}`}
-                    style={{ flex: keyDef.width ?? 1 }}
-                    onClick={() => handleVirtualKeyClick(keyDef.code)}
-                    title={
-                      assigned.length > 0
-                        ? `${keyDef.label}: ${assigned.map(a => a.modifier ? `${a.modifier}+${a.action.label}` : a.action.label).join(", ")}`
-                        : `${keyDef.label}: Sin función asignada`
-                    }
-                  >
-                    <div className="sk-kb-key-top">
-                      <span className="sk-kb-key-label">{keyDef.label}</span>
-                      {assigned.length > 1 && (
-                        <span className="sk-kb-key-multi">+{assigned.length - 1}</span>
-                      )}
-                    </div>
-                    <span className="sk-kb-key-fn">{primaryLabel || "—"}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-
-        <div className="sk-kb-mouse-strip">
-          <span className="sk-kb-mouse-title">
-            <Mouse size={13} /> Ratón:
-          </span>
-          {MOUSE_KEYS.map(m => {
-            const assigned = actionsByKeyCode[m.code] ?? [];
-            const isSelected = selectedKeyCode === m.code;
-            return (
-              <button
-                key={m.code}
-                type="button"
-                className={`sk-kb-mouse-btn ${assigned.length > 0 ? "assigned" : ""} ${isSelected ? "selected" : ""}`}
-                onClick={() => handleVirtualKeyClick(m.code)}
-              >
-                <strong>{m.label}</strong>
-                <span>{assigned[0]?.action.label ?? "Libre"}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
       {subTab === "keyboard" ? (
         <div className="sk-kb-split">
@@ -880,7 +796,7 @@ export default function KeybindsPanel({
               <div>
                 <h3>Crear combinación con modificador</h3>
                 <small>
-                  Selecciona arriba una tecla en el teclado dinámico y combínala con Ctrl, Shift o Alt (nativo en Forge / NeoForge y mods compatibles).
+                  Elige una tecla y combínala con Ctrl, Shift o Alt (nativo en Forge / NeoForge y mods compatibles).
                 </small>
               </div>
             </div>
@@ -905,6 +821,11 @@ export default function KeybindsPanel({
                 ))}
               </div>
 
+              <select className="sk-kb-native-select" style={{ minWidth: 150 }} value={comboKeyCode} onChange={e => setComboKeyCode(e.target.value)}>
+                {[...KEYBOARD_ROWS.flat(), ...MOUSE_KEYS].map(k => (
+                  <option key={k.code} value={k.code}>{k.label}</option>
+                ))}
+              </select>
               <span className="sk-kb-combo-preview">
                 <Sparkles size={13} />
                 {formatKeyLabel(comboKeyCode, comboMod)}
