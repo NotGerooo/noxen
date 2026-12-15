@@ -420,6 +420,7 @@ export default function ModsPage({
 
       if (mod.icon_url) {
         saveInstanceCustomIcon(res.instance.id, mod.icon_url);
+        void invoke("sync_instance_folder_meta", { instanceId: res.instance.id, customIconDataUrl: mod.icon_url }).catch(() => {});
       }
 
       const storedMods: StoredContentItem[] = res.installed_files.map((fname, idx) => ({
@@ -452,6 +453,7 @@ export default function ModsPage({
         };
         localStorage.setItem("noxen-instance-modpack-v1", JSON.stringify(mpMap));
       } catch {}
+      window.dispatchEvent(new CustomEvent("noxen-content-updated", { detail: { instanceId: res.instance.id } }));
       onInstancesUpdated?.();
       onToast?.(
         `Modpack "${res.instance.name}" (${res.instance.loader} ${res.instance.version}) instalado`
@@ -587,7 +589,10 @@ export default function ModsPage({
           instanceName
         }
       );
-      if (mod.icon_url) saveInstanceCustomIcon(res.instance.id, mod.icon_url);
+      if (mod.icon_url) {
+        saveInstanceCustomIcon(res.instance.id, mod.icon_url);
+        void invoke("sync_instance_folder_meta", { instanceId: res.instance.id, customIconDataUrl: mod.icon_url }).catch(() => {});
+      }
       const storedMods: StoredContentItem[] = res.installed_files.map((fname, idx) => ({
         id: `${res.instance.id}-${idx}-${fname}`,
         name: fname.replace(/\.jar$/i, ""),
@@ -602,6 +607,22 @@ export default function ModsPage({
       const nextMap = { ...installedMap, [res.instance.id]: storedMods };
       setInstalledMap(nextMap);
       localStorage.setItem("noxen-instance-content", JSON.stringify(nextMap));
+      try {
+        const mpMap = JSON.parse(localStorage.getItem("noxen-instance-modpack-v1") || "{}");
+        mpMap[res.instance.id] = {
+          source,
+          projectId: mod.project_id,
+          versionId: ver.id,
+          versionNumber: ver.version_number,
+          mcVersion: res.instance.version,
+          loader: res.instance.loader,
+          title: mod.title,
+          datePublished: ver.date_published,
+          iconUrl: mod.icon_url
+        };
+        localStorage.setItem("noxen-instance-modpack-v1", JSON.stringify(mpMap));
+      } catch {}
+      window.dispatchEvent(new CustomEvent("noxen-content-updated", { detail: { instanceId: res.instance.id } }));
       onInstancesUpdated?.();
       onToast?.(`Modpack "${res.instance.name}" (${ver.version_number}) instalado`);
     } catch (err) {

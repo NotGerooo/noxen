@@ -492,6 +492,8 @@ export default function InstancesPage({
   const tabsPopoverRef = useRef<HTMLDivElement | null>(null);
   const tabsBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkSeqRef = useRef(0);
+  const activeInstanceIdRef = useRef<string | null>(activeInstanceId);
+  activeInstanceIdRef.current = activeInstanceId;
 
   useEffect(() => {
     localStorage.setItem("noxen-instance-tabs", JSON.stringify(tabPrefs));
@@ -593,8 +595,16 @@ export default function InstancesPage({
         // Ignora errores de lectura
       }
     };
-    window.addEventListener("noxen-content-updated", syncContent);
-    return () => window.removeEventListener("noxen-content-updated", syncContent);
+    const onContentUpdated = (ev: Event) => {
+      syncContent();
+      setModpackMetaMap(loadModpackMetaMap());
+      void refreshLibraryFromDisk(true);
+      const detailId = (ev as CustomEvent<{ instanceId?: string }>)?.detail?.instanceId;
+      const targetId = detailId || activeInstanceIdRef.current;
+      if (targetId) void syncAndEnrichMods(targetId, false);
+    };
+    window.addEventListener("noxen-content-updated", onContentUpdated);
+    return () => window.removeEventListener("noxen-content-updated", onContentUpdated);
   }, []);
 
   const refreshLibraryFromDisk = async (silent = true) => {
@@ -609,6 +619,12 @@ export default function InstancesPage({
           saveInstanceCustomIcon(id, url);
         }
       });
+      data.forEach(inst => {
+        if (inst.id !== "default" && currentIcons[inst.id] && !diskIcons[inst.id]) {
+          void invoke("sync_instance_folder_meta", { instanceId: inst.id, customIconDataUrl: currentIcons[inst.id] }).catch(() => {});
+        }
+      });
+      setCustomIcons(loadCustomIcons());
       setInstances(data);
       setLoaded(true);
       if (!silent) onToast?.(`Biblioteca actualizada (${data.length} instancias)`);
@@ -1131,12 +1147,76 @@ export default function InstancesPage({
         }
       });
 
-      const updatedSnapshot = diskMods.length > 0 ? merged : current;
+      let updatedSnapshot = diskMods.length > 0 ? merged : current;
       if (diskMods.length > 0) {
         setInstalledByInstance(prev => ({ ...prev, [instId]: merged }));
       }
 
-      const targetInst = instances.find(i => i.id === instId);
+      const missingIcons = updatedSnapshot.filter(it => !!it.sha1 && (!it.iconUrl || !it.projectId || it.author === "Local" || it.description === "Incluido en el modpack" || !it.slug));
+      if (missingIcons.length > 0) {
+        const hashes = Array.from(new Set(missingIcons.map(it => it.sha1 as string)));
+        const verByHash: Record<string, { id?: string; project_id?: string; version_number?: string }> = {};
+        for (let i = 0; i < hashes.length; i += 80) {
+          const chunk = hashes.slice(i, i + 80);
+          const ctrl = new AbortController();
+          const tm = window.setTimeout(() => ctrl.abort(), 8000);
+          try {
+            const resp = await fetch("https://api.modrinth.com/v2/version_files", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ hashes: chunk, algorithm: "sha1" }),
+              signal: ctrl.signal
+            });
+            if (resp.ok) {
+              const json = (await resp.json()) as Record<string, { id?: string; project_id?: string; version_number?: string }>;
+              if (json && typeof json === "object") Object.assign(verByHash, json);
+            }
+          } catch {} finally { window.clearTimeout(tm); }
+        }
+        const projIds = Array.from(new Set(Object.values(verByHash).map(v => v?.project_id).filter((id): id is string => !!id)));
+        const projById: Record<string, { id: string; slug?: string; title?: string; description?: string; icon_url?: string | null }> = {};
+        for (let i = 0; i < projIds.length; i += 80) {
+          const chunk = projIds.slice(i, i + 80);
+          const ctrl = new AbortController();
+          const tm = window.setTimeout(() => ctrl.abort(), 8000);
+          try {
+            const resp = await fetch(`https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(chunk))}`, { signal: ctrl.signal });
+            if (resp.ok) {
+              const arr = (await resp.json()) as Array<{ id?: string; slug?: string; title?: string; description?: string; icon_url?: string | null }>;
+              if (Array.isArray(arr)) {
+                arr.forEach(p => { if (p?.id) projById[p.id] = { id: p.id, slug: p.slug, title: p.title, description: p.description, icon_url: p.icon_url }; });
+              }
+            }
+          } catch {} finally { window.clearTimeout(tm); }
+        }
+        if (Object.keys(projById).length > 0 || Object.keys(verByHash).length > 0) {
+          updatedSnapshot = updatedSnapshot.map(it => {
+            const v = it.sha1 ? verByHash[it.sha1] : undefined;
+            if (!v) return it;
+            const p = v.project_id ? projById[v.project_id] : undefined;
+            return {
+              ...it,
+              projectId: it.projectId || v.project_id,
+              versionId: it.versionId || v.id,
+              versionLabel: (it.versionLabel === "Local" || !it.versionLabel) && v.version_number ? v.version_number : it.versionLabel,
+              slug: it.slug || p?.slug,
+              name: (it.author === "Local" || it.name === it.fileName.replace(/\.(jar|zip)(\.disabled)?$/i, "")) && p?.title ? p.title : it.name,
+              description: (!it.description || it.description === "Incluido en el modpack") && p?.description ? p.description : it.description,
+              iconUrl: it.iconUrl || p?.icon_url || null,
+              source: it.source || ("modrinth" as const)
+            };
+          });
+          setInstalledByInstance(prev => ({ ...prev, [instId]: updatedSnapshot }));
+        }
+      }
+
+      let targetInst = instances.find(i => i.id === instId);
+      if (!targetInst) {
+        try {
+          const freshList = await invoke<InstanceItem[]>("load_instances");
+          targetInst = freshList.find(i => i.id === instId);
+        } catch {}
+      }
       if (targetInst) {
         const count = await checkModUpdates(targetInst, updatedSnapshot);
         if (forceRefresh) {

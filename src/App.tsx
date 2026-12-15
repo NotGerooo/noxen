@@ -40,7 +40,7 @@ import SettingsModal from "./SettingsModal";
 import UpdateModal, { AppUpdateInfo } from "./UpdateModal";
 import SkinsPage from "./SkinsPage";
 import { extractHeadFromSkin, getActiveAccount, loadAccountsState, saveAccountsState } from "./accountsStore";
-import { getPresetMeta, loadCustomIcons } from "./instanceIcons";
+import { getPresetMeta, loadCustomIcons, saveInstanceCustomIcon } from "./instanceIcons";
 import { applyAppearanceToDom, loadUiSettings } from "./settingsStore";
 import { APP_VERSION } from "./appVersion";
 
@@ -167,6 +167,20 @@ function App() {
       .catch(() => {});
     invoke<InstanceSummary[]>("load_instances")
       .then(setInstances)
+      .catch(() => {});
+    invoke<Record<string, string>>("get_instance_folder_icons")
+      .then(diskIcons => {
+        const current = loadCustomIcons();
+        let changed = false;
+        Object.entries(diskIcons).forEach(([id, url]) => {
+          if (url && !current[id]) {
+            saveInstanceCustomIcon(id, url);
+            changed = true;
+          }
+        });
+        if (changed) setCustomIcons(loadCustomIcons());
+        else setCustomIcons(prev => ({ ...diskIcons, ...prev }));
+      })
       .catch(() => {});
   };
 
@@ -828,9 +842,7 @@ function App() {
               onBack={() => setPage("Home")}
               onToast={msg => showToast(msg)}
               onInstancesUpdated={() => {
-                invoke<InstanceSummary[]>("load_instances")
-                  .then(setInstances)
-                  .catch(() => {});
+                refreshPlaytimeAndInstances();
               }}
             />
           </div>

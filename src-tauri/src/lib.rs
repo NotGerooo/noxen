@@ -350,7 +350,12 @@ fn load_instances(app: AppHandle) -> Result<Vec<Instance>, String> {
                     let p = entry.path();
                     if !p.is_dir() { continue; }
                     let dir_name = entry.file_name().to_string_lossy().to_string();
-                    if dir_name.starts_with('.') || dir_name.ends_with(".__renametmp") { continue; }
+                    if dir_name.starts_with('.') || dir_name.ends_with(".__renametmp") || p.join(".noxen-installing").exists() {
+                        continue;
+                    }
+                    if (dir_name.starts_with("mp-") || dir_name.starts_with("cf-")) && !p.join("noxen.instance.json").exists() {
+                        continue;
+                    }
 
                     let already_tracked = list.iter().any(|inst| {
                         inst.id.eq_ignore_ascii_case(&dir_name)
@@ -394,6 +399,23 @@ fn load_instances(app: AppHandle) -> Result<Vec<Instance>, String> {
                     changed = true;
                 }
             }
+            let before_clean = list.len();
+            list.retain(|inst| {
+                let is_ghost = (inst.id.starts_with("dir-mp-") || inst.id.starts_with("dir-cf-"))
+                    && (inst.name.starts_with("mp-") || inst.name.starts_with("cf-"));
+                if !is_ghost { return true; }
+                let dir = inst.folder_name.as_deref()
+                    .map(|f| instances_root.join(sanitize_folder_name(f)))
+                    .unwrap_or_else(|| instances_root.join(&inst.id));
+                let has_mods = dir.join("mods").is_dir() && fs::read_dir(dir.join("mods")).map(|mut d| d.next().is_some()).unwrap_or(false);
+                let has_meta = dir.join("noxen.instance.json").is_file();
+                if !has_mods && !has_meta {
+                    if dir.is_dir() { let _ = fs::remove_dir_all(&dir); }
+                    return false;
+                }
+                true
+            });
+            if list.len() != before_clean { changed = true; }
             if changed {
                 if let Ok(json) = serde_json::to_string_pretty(&list) {
                     let _ = fs::write(&path, json);
@@ -2458,8 +2480,12 @@ async fn install_modrinth_modpack(
 
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
-    let game_directory = instance_game_directory(&minecraft, &instance_id)?;
-    fs::create_dir_all(&game_directory).map_err(|e| e.to_string())?;
+    let temp_directory = minecraft.join("instances").join(format!(".tmp-{}", instance_id));
+    if temp_directory.exists() {
+        let _ = fs::remove_dir_all(&temp_directory);
+    }
+    fs::create_dir_all(&temp_directory).map_err(|e| e.to_string())?;
+    let game_directory = temp_directory.clone();
 
     let mut download_queue = Vec::new();
     let mut installed_files = Vec::new();
@@ -2526,6 +2552,25 @@ async fn install_modrinth_modpack(
         }
     }
 
+    let final_folder = unique_folder_name(&minecraft, &clean_name, None);
+    let final_dir = minecraft.join("instances").join(&final_folder);
+    let folder_meta = serde_json::json!({
+        "format": "noxen-instance",
+        "format_version": 1,
+        "name": clean_name,
+        "version": mc_version,
+        "loader": loader,
+        "icon_preset": "amethyst",
+        "custom_icon_data_url": serde_json::Value::Null
+    });
+    if let Ok(meta_bytes) = serde_json::to_vec_pretty(&folder_meta) {
+        let _ = fs::write(game_directory.join("noxen.instance.json"), meta_bytes);
+    }
+    if let Err(e) = fs::rename(&game_directory, &final_dir) {
+        let _ = fs::remove_dir_all(&game_directory);
+        return Err(format!("No se pudo finalizar carpeta de instancia: {e}"));
+    }
+
     let new_instance = Instance {
         id: instance_id,
         name: clean_name.clone(),
@@ -2533,7 +2578,7 @@ async fn install_modrinth_modpack(
         loader: loader.clone(),
         java_path: None,
         icon_preset: Some("amethyst".into()),
-        folder_name: None,
+        folder_name: Some(final_folder),
         custom_memory_mb: None,
         jvm_args: None,
         custom_window: false,
@@ -2549,7 +2594,6 @@ async fn install_modrinth_modpack(
     let mut instances = load_instances(app.clone())?;
     instances.push(new_instance.clone());
     save_instances(app.clone(), instances)?;
-    let new_instance = rename_instance_directory(new_instance.id.clone(), new_instance.name.clone(), app.clone()).unwrap_or(new_instance);
 
     let _ = app.emit("install-progress", "Modpack instalado");
     Ok(ModpackInstallResult {
@@ -3686,7 +3730,11 @@ async fn install_curseforge_modpack(
 
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
-    let game_directory = instance_game_directory(&minecraft, &instance_id)?;
+    let temp_directory = minecraft.join("instances").join(format!(".tmp-{}", instance_id));
+    if temp_directory.exists() {
+        let _ = fs::remove_dir_all(&temp_directory);
+    }
+    let game_directory = temp_directory;
     let mods_dir = game_directory.join("mods");
     fs::create_dir_all(&mods_dir).map_err(|e| e.to_string())?;
 
@@ -3753,6 +3801,25 @@ async fn install_curseforge_modpack(
         }
     }
 
+    let final_folder = unique_folder_name(&minecraft, &clean_name, None);
+    let final_dir = minecraft.join("instances").join(&final_folder);
+    let folder_meta = serde_json::json!({
+        "format": "noxen-instance",
+        "format_version": 1,
+        "name": clean_name,
+        "version": mc_version,
+        "loader": loader,
+        "icon_preset": "gold",
+        "custom_icon_data_url": serde_json::Value::Null
+    });
+    if let Ok(meta_bytes) = serde_json::to_vec_pretty(&folder_meta) {
+        let _ = fs::write(game_directory.join("noxen.instance.json"), meta_bytes);
+    }
+    if let Err(e) = fs::rename(&game_directory, &final_dir) {
+        let _ = fs::remove_dir_all(&game_directory);
+        return Err(format!("No se pudo finalizar carpeta de instancia: {e}"));
+    }
+
     let new_instance = Instance {
         id: instance_id,
         name: clean_name.clone(),
@@ -3760,7 +3827,7 @@ async fn install_curseforge_modpack(
         loader: loader.clone(),
         java_path: None,
         icon_preset: Some("gold".into()),
-        folder_name: None,
+        folder_name: Some(final_folder),
         custom_memory_mb: None,
         jvm_args: None,
         custom_window: false,
@@ -3776,7 +3843,6 @@ async fn install_curseforge_modpack(
     let mut instances = load_instances(app.clone())?;
     instances.push(new_instance.clone());
     save_instances(app.clone(), instances)?;
-    let new_instance = rename_instance_directory(new_instance.id.clone(), new_instance.name.clone(), app.clone()).unwrap_or(new_instance);
 
     let _ = app.emit("install-progress", "Modpack instalado");
     Ok(ModpackInstallResult {
