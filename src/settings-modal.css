@@ -1,32 +1,41 @@
 /* === TEMAS DINÁMICOS Y FONDO CÓSMICO === */
 html[data-sk-theme="oled"] {
-  --nx-bg: #050508;
-  --nx-surface: #090a0e;
-  --nx-panel: #0e0f15;
-  --nx-card: #12131a;
-  --nx-card-hover: #181a24;
+  --nx-bg: #020204;
+  --nx-surface: #07080d;
+  --nx-panel: #0b0c13;
+  --nx-card: #10121a;
+  --nx-card-hover: #171a26;
   --nx-border: rgba(255, 255, 255, 0.07);
   --nx-border-strong: rgba(255, 255, 255, 0.14);
   --nx-text: #f2f3f7;
   --nx-text-muted: #8b90a0;
   --nx-text-dim: #5e6373;
+  --nx-widget-bg: rgba(6, 7, 11, 0.80);
+  --nx-widget-card-bg: rgba(12, 14, 21, 0.86);
+  --nx-subbar-bg: rgba(10, 11, 17, 0.68);
 }
 
 html[data-sk-theme="dark"] {
-  --nx-bg: #12141a;
-  --nx-surface: #171921;
-  --nx-panel: #1b1e28;
-  --nx-card: #20232e;
-  --nx-card-hover: #262a37;
-  --nx-border: rgba(255, 255, 255, 0.08);
-  --nx-border-strong: rgba(255, 255, 255, 0.15);
-  --nx-text: #f2f4f8;
-  --nx-text-muted: #9aa1b2;
-  --nx-text-dim: #6e7588;
+  --nx-bg: #161a26;
+  --nx-surface: #1e2333;
+  --nx-panel: #252b3e;
+  --nx-card: #2b3246;
+  --nx-card-hover: #333b52;
+  --nx-border: rgba(255, 255, 255, 0.11);
+  --nx-border-strong: rgba(255, 255, 255, 0.21);
+  --nx-text: #f4f6fb;
+  --nx-text-muted: #a6aec2;
+  --nx-text-dim: #798299;
+  --nx-widget-bg: rgba(27, 32, 47, 0.68);
+  --nx-widget-card-bg: rgba(36, 42, 60, 0.78);
+  --nx-subbar-bg: rgba(38, 45, 64, 0.72);
 }
 
 html[data-sk-theme="light"] {
   --nx-bg: #dce5f2;
+  --nx-widget-bg: rgba(255, 255, 255, 0.54);
+  --nx-widget-card-bg: rgba(255, 255, 255, 0.76);
+  --nx-subbar-bg: rgba(255, 255, 255, 0.68);
   --nx-surface: #eef3fa;
   --nx-panel: #ffffff;
   --nx-card: #ffffff;
@@ -487,8 +496,9 @@ html[data-layout="classic"] .sk-left-rail {
   width: 42px;
   height: 24px;
   border-radius: 999px;
-  border: 1px solid var(--nx-border);
-  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--nx-border-strong);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
   padding: 2px;
   display: flex;
   align-items: center;
@@ -500,6 +510,7 @@ html[data-layout="classic"] .sk-left-rail {
   background: var(--nx-accent);
   border-color: var(--nx-accent);
   justify-content: flex-end;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.28), 0 0 12px rgba(var(--nx-accent-rgb), 0.36);
 }
 
 .sk-switch-thumb {
@@ -507,7 +518,24 @@ html[data-layout="classic"] .sk-left-rail {
   height: 18px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.42);
+}
+
+html[data-sk-theme="light"] .sk-switch {
+  background: rgba(15, 23, 42, 0.16);
+  border-color: rgba(15, 23, 42, 0.24);
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+
+html[data-sk-theme="light"] .sk-switch.on {
+  background: var(--nx-accent);
+  border-color: rgba(0, 0, 0, 0.16);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.24), inset 0 0 0 1.5px rgba(255, 255, 255, 0.48), 0 0 10px rgba(var(--nx-accent-rgb), 0.28);
+}
+
+html[data-sk-theme="light"] .sk-switch-thumb {
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.36);
 }
 
 .sk-input,

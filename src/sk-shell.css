@@ -1079,10 +1079,10 @@ html[data-cosmic-preset="accent"] .sk-app::before {
   margin-top: auto;
   padding: 8px 10px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  background: rgba(9, 10, 15, 0.76);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.36);
+  border: 1px solid var(--nx-border);
+  background: var(--nx-widget-bg, rgba(14, 17, 26, 0.46));
+  backdrop-filter: blur(28px) saturate(165%);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.34);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1267,8 +1267,7 @@ html[data-cosmic-preset="accent"] .sk-app::before {
 .sk-play-cta,
 .sk-add-btn,
 .sk-save-btn,
-.sk-update-all-btn,
-.sk-switch.on {
+.sk-update-all-btn {
   box-shadow: 0 6px 22px var(--nx-accent-glow, rgba(var(--nx-accent-rgb), 0.4));
 }
 
@@ -1348,43 +1347,21 @@ html[data-cosmic-preset="accent"] .sk-app::before {
 }
 
 /* === TEMA GLOBAL (LIGHT / DARK / OLED) === */
-html[data-skTheme="light"] {
-  --nx-bg: #e2e8f0;
-  --nx-surface: #cbd5e1;
-  --nx-panel: #ffffff;
-  --nx-card: #f8fafc;
-  --nx-card-hover: #f1f5f9;
-  --nx-border: rgba(0, 0, 0, 0.08);
-  --nx-border-strong: rgba(0, 0, 0, 0.18);
-  --nx-text: #0f172a;
-  --nx-text-muted: #475569;
-  --nx-text-dim: #64748b;
+html[data-sk-theme="dark"] .sk-right-socials {
+  background: rgba(28, 34, 50, 0.46) !important;
+  backdrop-filter: blur(28px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.12);
 }
-
-html[data-skTheme="dark"] {
-  --nx-bg: #12141a;
-  --nx-surface: #191c24;
-  --nx-panel: #202430;
-  --nx-card: #272c38;
-  --nx-card-hover: #313746;
-  --nx-border: rgba(255, 255, 255, 0.08);
-  --nx-border-strong: rgba(255, 255, 255, 0.18);
-  --nx-text: #f3f4f8;
-  --nx-text-muted: #94a3b8;
-  --nx-text-dim: #64748b;
+html[data-sk-theme="oled"] .sk-right-socials {
+  background: rgba(6, 7, 11, 0.46) !important;
+  backdrop-filter: blur(28px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.08);
 }
-
-html[data-skTheme="oled"] {
-  --nx-bg: #000000;
-  --nx-surface: #05060a;
-  --nx-panel: #0a0b11;
-  --nx-card: #11131c;
-  --nx-card-hover: #181c28;
-  --nx-border: rgba(255, 255, 255, 0.075);
-  --nx-border-strong: rgba(255, 255, 255, 0.16);
-  --nx-text: #f3f4f8;
-  --nx-text-muted: #9096a8;
-  --nx-text-dim: #606678;
+html[data-sk-theme="dark"] .sk-content-search,
+html[data-sk-theme="dark"] .sk-dropdown-trigger,
+html[data-sk-theme="dark"] .sk-filter-pill:not(.active) {
+  background: rgba(34, 40, 56, 0.74);
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .sk-app {
