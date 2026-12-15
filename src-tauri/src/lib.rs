@@ -506,6 +506,28 @@ fn local_date_string() -> String {
     }
 }
 
+fn mod_folders_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = root.join(".minecraft");
+    let _ = fs::create_dir_all(&dir);
+    Ok(dir.join("noxen_mod_folders.json"))
+}
+
+#[tauri::command]
+fn load_mod_folders(app: AppHandle) -> Result<String, String> {
+    let path = mod_folders_file(&app)?;
+    if !path.exists() {
+        return Ok("{}".into());
+    }
+    fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_mod_folders(data_json: String, app: AppHandle) -> Result<(), String> {
+    let path = mod_folders_file(&app)?;
+    fs::write(&path, data_json).map_err(|e| e.to_string())
+}
+
 fn playtime_file(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let dir = root.join(".minecraft");
@@ -6141,6 +6163,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            load_mod_folders,
+            save_mod_folders,
             load_launcher_settings,
             save_launcher_settings,
             get_game_directory,

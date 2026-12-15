@@ -186,7 +186,9 @@ function loadModFoldersMap(): Record<string, ModFolderItem[]> {
 
 function saveModFoldersMap(map: Record<string, ModFolderItem[]>) {
   try {
-    localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, JSON.stringify(map));
+    const json = JSON.stringify(map);
+    localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, json);
+    void invoke("save_mod_folders", { dataJson: json }).catch(() => {});
   } catch {}
 }
 
@@ -616,6 +618,19 @@ export default function InstancesPage({
   };
 
   useEffect(() => {
+    void invoke<string>("load_mod_folders")
+      .then(raw => {
+        if (!raw || raw.trim() === "{}" || raw.trim() === "") return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setModFoldersMap(prev => {
+            const merged = { ...prev, ...parsed };
+            try { localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, JSON.stringify(merged)); } catch {}
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
     void refreshLibraryFromDisk(true);
     const onFocus = () => { void refreshLibraryFromDisk(true); };
     window.addEventListener("focus", onFocus);
