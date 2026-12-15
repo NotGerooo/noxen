@@ -644,3 +644,9 @@ html[data-layout="classic"] .sk-left-rail {
     grid-template-columns: repeat(2, 68px);
   }
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .sk-modal-backdrop { background: rgba(15, 23, 42, 0.42); }
+html[data-sk-theme="light"] .sk-modal-nav-item:hover, html[data-sk-theme="light"] .sk-modal-close, html[data-sk-theme="light"] .sk-btn-secondary, html[data-sk-theme="light"] .sk-accent-custom { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+html[data-sk-theme="light"] .sk-btn-secondary:hover:not(:disabled) { background: rgba(15, 23, 42, 0.11); }
+html[data-sk-theme="light"] .sk-switch { background: rgba(15, 23, 42, 0.18); }

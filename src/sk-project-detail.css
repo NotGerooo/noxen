@@ -463,3 +463,11 @@
     display: none;
   }
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .sk-pd-title-row h1, html[data-sk-theme="light"] .sk-pd-markdown h3, html[data-sk-theme="light"] .sk-pd-ver-name strong, html[data-sk-theme="light"] .sk-pd-tab.active { color: #11131a; }
+html[data-sk-theme="light"] .sk-pd-markdown { color: #334155; }
+html[data-sk-theme="light"] .sk-pd-markdown code { background: rgba(15, 23, 42, 0.07); }
+html[data-sk-theme="light"] .sk-pd-markdown pre { background: #f1f5f9; }
+html[data-sk-theme="light"] .sk-info-rail { background: rgba(255, 255, 255, 0.86); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-pd-src-badge, html[data-sk-theme="light"] .sk-pd-cat-pill, html[data-sk-theme="light"] .sk-info-avatar, html[data-sk-theme="light"] .sk-info-chip, html[data-sk-theme="light"] .sk-pd-install-btn.installed { background: rgba(15, 23, 42, 0.06); color: #11131a; }

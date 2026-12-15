@@ -261,3 +261,11 @@
   from { opacity: 0; transform: translateY(8px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .nx-update-backdrop { background: rgba(15, 23, 42, 0.45); }
+html[data-sk-theme="light"] .nx-update-card, html[data-sk-theme="light"] .nx-mod-toast { background: #ffffff; color: #11131a; border-color: rgba(15, 23, 42, 0.12); box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18); }
+html[data-sk-theme="light"] .nx-update-title, html[data-sk-theme="light"] .nx-mod-toast-copy strong { color: #11131a; }
+html[data-sk-theme="light"] .nx-update-notes, html[data-sk-theme="light"] .nx-update-progress-box { background: #f8fafc; border-color: rgba(15, 23, 42, 0.1); color: #334155; }
+html[data-sk-theme="light"] .nx-ver-chip, html[data-sk-theme="light"] .nx-mod-dep-chip, html[data-sk-theme="light"] .nx-update-bar-track { background: rgba(15, 23, 42, 0.06); border-color: rgba(15, 23, 42, 0.1); color: #334155; }
+html[data-sk-theme="light"] .nx-mod-toast-icon { background: rgba(15, 23, 42, 0.04); border-color: rgba(15, 23, 42, 0.1); }

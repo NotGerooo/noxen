@@ -2819,3 +2819,47 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .sk-inst-hero-title, html[data-sk-theme="light"] .sk-inst-hero-title-editable { color: #11131a; }
+html[data-sk-theme="light"] .sk-inst-hero-title-input { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+html[data-sk-theme="light"] .sk-inst-loader-pill, html[data-sk-theme="light"] .sk-ver-pill, html[data-sk-theme="light"] .sk-upload-pill { background: rgba(15, 23, 42, 0.06); color: #334155; border-color: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-inst-loader-pill strong { color: #b45309; }
+html[data-sk-theme="light"] .sk-loader-badge { background: rgba(15, 23, 42, 0.06); }
+html[data-sk-theme="light"] .sk-loader-badge.fabric { color: #a16207; }
+html[data-sk-theme="light"] .sk-loader-badge.vanilla { color: #15803d; }
+html[data-sk-theme="light"] .sk-loader-badge.forge { color: #1d4ed8; }
+html[data-sk-theme="light"] .sk-loader-badge.neoforge { color: #c2410c; }
+html[data-sk-theme="light"] .sk-loader-badge.quilt { color: #7e22ce; }
+html[data-sk-theme="light"] .sk-inst-stats-bar { background: rgba(15, 23, 42, 0.04); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-inst-action-cell:hover, html[data-sk-theme="light"] .sk-inst-tab:hover, html[data-sk-theme="light"] .sk-action-icon:hover { background: rgba(15, 23, 42, 0.06); }
+html[data-sk-theme="light"] .sk-lib-import-btn { background: rgba(15, 23, 42, 0.05); color: #11131a; }
+html[data-sk-theme="light"] .sk-lib-import-btn:hover { background: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-lib-searchbar { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); color: #11131a; }
+html[data-sk-theme="light"] .sk-subpills-group { background: rgba(15, 23, 42, 0.06); border-color: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-subpills-group .sk-subpill { color: #475569; }
+html[data-sk-theme="light"] .sk-subpills-group .sk-subpill:hover:not(.active) { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+html[data-sk-theme="light"] .sk-subpills-group .sk-subpill.active { color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.24); }
+html[data-sk-theme="light"] .sk-subpill { background: rgba(15, 23, 42, 0.04); color: #334155; }
+html[data-sk-theme="light"] .sk-subpill small { background: rgba(15, 23, 42, 0.1); color: #11131a; }
+html[data-sk-theme="light"] .sk-subpills-group .sk-subpill.active small { background: rgba(255, 255, 255, 0.24); color: #ffffff; }
+html[data-sk-theme="light"] .sk-add-btn { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+html[data-sk-theme="light"] .sk-mod-item { background: #ffffff; border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-mod-item.incompatible { background: linear-gradient(90deg, rgba(245, 158, 11, 0.12), #ffffff 42%); }
+html[data-sk-theme="light"] .sk-mod-ver-pill { background: rgba(15, 23, 42, 0.06); color: #334155; }
+html[data-sk-theme="light"] .sk-mod-source-badge { border-color: #ffffff; }
+html[data-sk-theme="light"] .sk-mod-source-badge.modrinth { background: #dcfce7; color: #15803d; }
+html[data-sk-theme="light"] .sk-mod-source-badge.curseforge { background: #ffedd5; color: #c2410c; }
+html[data-sk-theme="light"] .sk-popover-menu, html[data-sk-theme="light"] .sk-tabs-popover { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14); }
+html[data-sk-theme="light"] .sk-popover-item:hover { background: rgba(15, 23, 42, 0.06); }
+html[data-sk-theme="light"] .sk-compat-banner { background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(255, 255, 255, 0.96)); }
+html[data-sk-theme="light"] .sk-compat-stack-item, html[data-sk-theme="light"] .sk-compat-stack-more, html[data-sk-theme="light"] .sk-compat-stack-badge { border-color: #ffffff; }
+html[data-sk-theme="light"] .sk-compat-stack-more { background: #e2e8f0; color: #11131a; }
+html[data-sk-theme="light"] .sk-kb-board-card, html[data-sk-theme="light"] .sk-kb-inspector, html[data-sk-theme="light"] .sk-kb-actions-panel, html[data-sk-theme="light"] .sk-kb-combo-builder, html[data-sk-theme="light"] .sk-kb-presets-section { background: #ffffff; border-color: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-kb-key, html[data-sk-theme="light"] .sk-kb-mouse-btn, html[data-sk-theme="light"] .sk-kb-bind-btn, html[data-sk-theme="light"] .sk-kb-native-select { background: #f1f5f9; border-color: rgba(15, 23, 42, 0.14); color: #11131a; }
+html[data-sk-theme="light"] .sk-kb-key:hover { background: #e2e8f0; border-color: rgba(15, 23, 42, 0.3); color: #11131a; }
+html[data-sk-theme="light"] .sk-kb-assigned-chip, html[data-sk-theme="light"] .sk-kb-assign-item, html[data-sk-theme="light"] .sk-kb-action-row, html[data-sk-theme="light"] .sk-kb-combo-card, html[data-sk-theme="light"] .sk-kb-combo-tags span, html[data-sk-theme="light"] .sk-kb-status-pill { background: rgba(15, 23, 42, 0.04); color: #11131a; }
+html[data-sk-theme="light"] .sk-status-val.installing { color: #0284c7; }
+html[data-sk-theme="light"] .sk-status-val.launching { color: #b45309; }
+html[data-sk-theme="light"] .sk-status-val.running { color: #059669; }
+html[data-sk-theme="light"] .sk-status-val.error { color: #dc2626; }

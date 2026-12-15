@@ -523,6 +523,55 @@ fn get_playtime_stats(app: AppHandle) -> Result<PlaytimeData, String> {
     Ok(serde_json::from_str::<PlaytimeData>(&raw).unwrap_or_default())
 }
 
+fn flush_instance_playtime(app: &AppHandle, instance_id: &str, add_secs: u64) {
+    let now_ts = unix_now_secs();
+    if let Ok(mut list) = load_instances(app.clone()) {
+        let mut changed = false;
+        for inst in list.iter_mut() {
+            if inst.id == instance_id {
+                if add_secs > 0 {
+                    inst.play_time_secs = inst.play_time_secs.saturating_add(add_secs);
+                }
+                inst.last_played_at = Some(now_ts);
+                changed = true;
+                break;
+            }
+        }
+        if changed {
+            let _ = save_instances(app.clone(), list);
+        }
+    }
+}
+
+fn record_playtime_session_only(app: &AppHandle, instance_id: &str, started_at: u64, duration_secs: u64) {
+    if duration_secs == 0 {
+        return;
+    }
+    if let Ok(pt_path) = playtime_file(app) {
+        let mut data = fs::read_to_string(&pt_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<PlaytimeData>(&s).ok())
+            .unwrap_or_default();
+        let today = local_date_string();
+        let entry = data.daily_secs.entry(today.clone()).or_insert(0);
+        *entry = entry.saturating_add(duration_secs);
+        data.sessions.push(PlaytimeSession {
+            instance_id: instance_id.to_string(),
+            started_at,
+            duration_secs,
+            date: today,
+        });
+        if data.sessions.len() > 500 {
+            let excess = data.sessions.len() - 500;
+            data.sessions.drain(0..excess);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&data) {
+            let _ = fs::write(pt_path, json);
+        }
+    }
+}
+
+#[allow(dead_code)]
 fn record_instance_playtime(app: &AppHandle, instance_id: &str, started_at: u64, duration_secs: u64) {
     if duration_secs == 0 {
         return;
@@ -642,6 +691,9 @@ fn has_minecraft_log_ready(game_dir: &Path, offset: &mut u64) -> bool {
         || text.contains("Sound engine started")
         || (text.contains("Created:") && text.contains("atlas"))
         || text.contains("Narrator library")
+        || text.contains("Setting user:")
+        || text.contains("LWJGL")
+        || text.contains("Reloading ResourceManager")
 }
 
 fn sanitize_folder_name(name: &str) -> String {
@@ -1810,7 +1862,10 @@ async fn launch_instance(
     let watched_id = instance_id.clone();
     let watched_dir = game_directory.clone();
     std::thread::spawn(move || {
+        flush_instance_playtime(&app_handle, &watched_id, 0);
+        let _ = app_handle.emit("playtime-updated", ());
         let mut running_emitted = false;
+        let mut flushed_secs: u64 = 0;
         let exit_status = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break Ok(s),
@@ -1826,6 +1881,15 @@ async fn launch_instance(
                             );
                         }
                     }
+                    let now_elapsed = spawn_instant.elapsed().as_secs();
+                    if (running_emitted || now_elapsed >= 30) && now_elapsed >= flushed_secs + 30 {
+                        let delta = now_elapsed.saturating_sub(flushed_secs);
+                        if delta > 0 {
+                            flush_instance_playtime(&app_handle, &watched_id, delta);
+                            flushed_secs = now_elapsed;
+                            let _ = app_handle.emit("playtime-updated", ());
+                        }
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(350));
                 }
                 Err(e) => break Err(e),
@@ -1839,13 +1903,17 @@ async fn launch_instance(
             Ok(s) => (s.code(), !s.success()),
             Err(_) => (None, true),
         };
-        let recorded_secs = if running_emitted || (!crashed && elapsed_secs >= 3) {
+        let recorded_secs = if running_emitted || elapsed_secs >= 5 || (!crashed && elapsed_secs >= 1) {
             elapsed_secs.max(1)
         } else {
             0
         };
+        let remaining_secs = recorded_secs.saturating_sub(flushed_secs);
+        if remaining_secs > 0 || (recorded_secs > 0 && flushed_secs == 0) {
+            flush_instance_playtime(&app_handle, &watched_id, remaining_secs);
+        }
         if recorded_secs > 0 {
-            record_instance_playtime(&app_handle, &watched_id, started_unix, recorded_secs);
+            record_playtime_session_only(&app_handle, &watched_id, started_unix, recorded_secs);
         }
         let _ = app_handle.emit(
             "minecraft-exited",

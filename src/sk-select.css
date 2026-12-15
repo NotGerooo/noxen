@@ -165,3 +165,12 @@
   font-size: 12px;
   color: var(--nx-text-dim);
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .sk-dropdown-trigger { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); color: #11131a; }
+html[data-sk-theme="light"] .sk-dropdown-trigger:hover:not(:disabled), html[data-sk-theme="light"] .sk-dropdown-trigger.open { background: #f8fafc; border-color: var(--nx-accent-border); }
+html[data-sk-theme="light"] .sk-dropdown-menu { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14); }
+html[data-sk-theme="light"] .sk-dropdown-search { background: #f1f5f9; color: #11131a; border-color: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-dropdown-option { color: #334155; }
+html[data-sk-theme="light"] .sk-dropdown-option:hover:not(:disabled) { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+html[data-sk-theme="light"] .sk-dropdown-option.active { background: rgba(var(--nx-accent-rgb), 0.14); color: #11131a; }

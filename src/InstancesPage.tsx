@@ -2521,13 +2521,41 @@ export default function InstancesPage({
                           type="button"
                           className="sk-action-icon"
                           onClick={() => {
-                            const url =
-                              itemSource === "curseforge" && (!item.projectId || /^\d+$/.test(item.projectId))
-                                ? `https://www.curseforge.com/minecraft/mc-mods/${encodeURIComponent(item.slug || item.name)}`
-                                : `https://modrinth.com/mod/${encodeURIComponent(item.slug || item.name)}`;
-                            window.open(url, "_blank");
+                            void (async () => {
+                              const kind = item.type;
+                              let url = "";
+                              if (itemSource === "curseforge") {
+                                const cfCat = kind === "resourcepack" ? "texture-packs" : kind === "shader" ? "shaders" : kind === "datapack" ? "data-packs" : "mc-mods";
+                                const cfId = item.curseforgeId ? String(item.curseforgeId) : (item.projectId && /^\d+$/.test(item.projectId) ? item.projectId : "");
+                                if (item.slug && !/\s/.test(item.slug)) {
+                                  url = `https://www.curseforge.com/minecraft/${cfCat}/${encodeURIComponent(item.slug)}`;
+                                } else if (cfId) {
+                                  url = `https://www.curseforge.com/projects/${cfId}`;
+                                } else {
+                                  url = `https://www.curseforge.com/minecraft/search?class=${cfCat}&search=${encodeURIComponent(item.name)}`;
+                                }
+                              } else {
+                                const mrCat = kind === "resourcepack" ? "resourcepack" : kind === "shader" ? "shader" : kind === "datapack" ? "datapack" : "mod";
+                                const mrId = (item.slug && !/\s/.test(item.slug)) ? item.slug : (item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : "");
+                                if (mrId) {
+                                  url = `https://modrinth.com/${mrCat}/${encodeURIComponent(mrId)}`;
+                                } else {
+                                  try {
+                                    const res = await fetch(`https://api.modrinth.com/v2/search?query=${encodeURIComponent(item.name)}&limit=1`);
+                                    if (res.ok) {
+                                      const data = await res.json();
+                                      const hit = Array.isArray(data?.hits) ? data.hits[0] : null;
+                                      const found = hit?.slug || hit?.project_id;
+                                      if (found) url = `https://modrinth.com/${mrCat}/${encodeURIComponent(found)}`;
+                                    }
+                                  } catch {}
+                                  if (!url) url = `https://modrinth.com/${mrCat}s?q=${encodeURIComponent(item.name)}`;
+                                }
+                              }
+                              void invoke("open_external_url", { url }).catch(() => onToast?.("No se pudo abrir la pagina del mod"));
+                            })();
                           }}
-                          title={itemSource === "curseforge" ? "Ver en CurseForge" : "Ver en Modrinth"}
+                          title={itemSource === "curseforge" ? "Ver en CurseForge" : itemSource === "modrinth" ? "Ver en Modrinth" : "Ver pagina del mod"}
                         >
                           <ExternalLink size={14} />
                         </button>

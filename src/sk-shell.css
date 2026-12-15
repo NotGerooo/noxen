@@ -1364,3 +1364,40 @@ html[data-skTheme="oled"] {
   background: var(--nx-bg) !important;
   color: var(--nx-text) !important;
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .sk-brand-title { color: #11131a; }
+html[data-sk-theme="light"] .sk-logo-mark { color: var(--nx-accent); }
+html[data-sk-theme="light"] .sk-beta-badge { background: rgba(15, 23, 42, 0.06); border-color: rgba(15, 23, 42, 0.12); color: var(--nx-text-muted); }
+html[data-sk-theme="light"] .sk-header-btn:hover, html[data-sk-theme="light"] .sk-win-btn:hover > span { background: rgba(15, 23, 42, 0.07); color: #11131a; }
+html[data-sk-theme="light"] .sk-left-rail { background: rgba(248, 250, 252, 0.86); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-profile-avatar { background: #e2e8f0; border-color: rgba(15, 23, 42, 0.14); }
+html[data-sk-theme="light"] .sk-rail-item:hover { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+html[data-sk-theme="light"] .sk-rail-item::after, html[data-sk-theme="light"] .sk-floating-tooltip { background: #ffffff; color: #11131a; border-color: rgba(15, 23, 42, 0.14); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14); }
+html[data-sk-theme="light"] .sk-rail-divider { background: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-quick-instance { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); color: #11131a; }
+html[data-sk-theme="light"] .sk-quick-instance:hover, html[data-sk-theme="light"] .sk-quick-instance.active { border-color: var(--nx-accent); color: #11131a; }
+html[data-sk-theme="light"] .sk-center-frame { background: rgba(255, 255, 255, 0.72); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-center::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.18); }
+html[data-sk-theme="light"] .sk-library-cta { background: rgba(255, 255, 255, 0.8); border-color: rgba(15, 23, 42, 0.12); color: #11131a; }
+html[data-sk-theme="light"] .sk-library-cta:hover { background: #ffffff; }
+html[data-sk-theme="light"] .sk-content-card, html[data-sk-theme="light"] .sk-recent-row, html[data-sk-theme="light"] .sk-playtime-card { background: rgba(255, 255, 255, 0.92); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-content-card:hover, html[data-sk-theme="light"] .sk-recent-row:hover { background: #ffffff; border-color: rgba(15, 23, 42, 0.18); }
+html[data-sk-theme="light"] .sk-content-banner { background: linear-gradient(135deg, #e2e8f0, #cbd5e1); }
+html[data-sk-theme="light"] .sk-content-banner::after { background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 25%, rgba(255, 255, 255, 0.96) 100%); }
+html[data-sk-theme="light"] .sk-source-pill { background: rgba(255, 255, 255, 0.92); border-color: rgba(15, 23, 42, 0.14); color: #11131a; }
+html[data-sk-theme="light"] .sk-content-icon { background: #ffffff; border-color: rgba(15, 23, 42, 0.12); }
+html[data-sk-theme="light"] .sk-content-body h3 { color: #11131a; }
+html[data-sk-theme="light"] .sk-playtime-empty-pill { background: rgba(15, 23, 42, 0.06); color: #475569; }
+html[data-sk-theme="light"] .sk-chart-bar { background: rgba(15, 23, 42, 0.12); }
+html[data-sk-theme="light"] .sk-news-panel, html[data-sk-theme="light"] .sk-hub-card, html[data-sk-theme="light"] .sk-right-socials { background: rgba(255, 255, 255, 0.86); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-news-item:hover, html[data-sk-theme="light"] .sk-right-refresh:hover, html[data-sk-theme="light"] .sk-social-btn:hover { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+html[data-sk-theme="light"] .sk-news-thumb { background: linear-gradient(135deg, #e0e7ff, #dbeafe); border-color: rgba(15, 23, 42, 0.08); color: #334155; }
+html[data-sk-theme="light"] .sk-hub-brand { color: #11131a; }
+html[data-sk-theme="light"] .sk-hub-arrow { background: rgba(15, 23, 42, 0.06); color: #11131a; border-color: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-hub-arrow:hover { background: rgba(15, 23, 42, 0.11); color: #11131a; }
+html[data-sk-theme="light"] .sk-social-btn { color: #334155; }
+html[data-sk-theme="light"] .sk-toast { background: #ffffff; color: #11131a; border-color: rgba(15, 23, 42, 0.14); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14); }
+html[data-sk-theme="light"] .sk-toast-left { color: #059669; }
+html[data-sk-theme="light"] .nx-rot-dot { background: rgba(15, 23, 42, 0.18); }
+html[data-sk-theme="light"] .nx-rot-dot:hover { background: rgba(15, 23, 42, 0.42); }

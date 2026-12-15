@@ -388,3 +388,11 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* === LIGHT THEME OVERRIDES === */
+html[data-sk-theme="light"] .sk-skins-title-wrap h1 { color: #11131a; }
+html[data-sk-theme="light"] .sk-stage-dock { background: rgba(255, 255, 255, 0.9); border-color: rgba(15, 23, 42, 0.12); }
+html[data-sk-theme="light"] .sk-active-user-pill, html[data-sk-theme="light"] .sk-cape-box, html[data-sk-theme="light"] .sk-cape-pill, html[data-sk-theme="light"] .sk-presets-panel, html[data-sk-theme="light"] .sk-preset-tile, html[data-sk-theme="light"] .sk-acc-create-bar, html[data-sk-theme="light"] .sk-acc-row { background: rgba(15, 23, 42, 0.03); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-preset-tile:hover { background: rgba(15, 23, 42, 0.07); color: #11131a; }
+html[data-sk-theme="light"] .sk-sync-pill-btn { background: #dcfce7; color: #15803d; }
+html[data-sk-theme="light"] .sk-sync-pill-btn:hover { background: #bbf7d0; }
