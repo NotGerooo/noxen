@@ -2159,11 +2159,6 @@ export default function InstancesPage({
                 <button
                   type="button"
                   className={`sk-icon-square ${selectMode ? "active" : ""}`}
-                  style={
-                    selectMode
-                      ? { borderColor: "var(--nx-accent)", color: "var(--nx-accent)" }
-                      : undefined
-                  }
                   onClick={() => {
                     setSelectMode(v => !v);
                     setSelectedItemIds([]);
@@ -2213,22 +2208,6 @@ export default function InstancesPage({
 
               {!showKeybinds && (
               <div className="sk-content-controls">
-                {selectMode && selectedItemIds.length > 0 && (
-                  <button
-                    type="button"
-                    className="sk-lib-import-btn"
-                    style={{ height: 34, color: "#f87171" }}
-                    onClick={() => {
-                      const targets = items.filter(it => selectedItemIds.includes(it.id));
-                      targets.forEach(t => void removeInstalledItem(t));
-                      setSelectedItemIds([]);
-                      setSelectMode(false);
-                    }}
-                  >
-                    <Trash2 size={13} /> Eliminar ({selectedItemIds.length})
-                  </button>
-                )}
-
                 <label className="sk-inline-search">
                   <Search size={14} />
                   <input
@@ -2417,6 +2396,55 @@ export default function InstancesPage({
               </div>
             )}
 
+            {!showKeybinds && selectMode && (
+              <div className="sk-bulk-bar">
+                <div className="sk-bulk-left">
+                  <button
+                    type="button"
+                    className="sk-bulk-btn"
+                    onClick={() => {
+                      const allVisibleSelected = filteredItems.length > 0 && filteredItems.every(it => selectedItemIds.includes(it.id));
+                      if (allVisibleSelected) {
+                        setSelectedItemIds([]);
+                      } else {
+                        setSelectedItemIds(filteredItems.map(it => it.id));
+                      }
+                    }}
+                  >
+                    {filteredItems.length > 0 && filteredItems.every(it => selectedItemIds.includes(it.id)) ? "Deseleccionar" : "Seleccionar todo"}
+                  </button>
+                  <span className="sk-bulk-count">
+                    {selectedItemIds.length > 0 ? `${selectedItemIds.length} seleccionados` : "Selecciona elementos de la lista"}
+                  </span>
+                </div>
+                <div className="sk-bulk-actions">
+                  <button
+                    type="button"
+                    className="sk-bulk-btn danger"
+                    disabled={selectedItemIds.length === 0}
+                    onClick={() => {
+                      const targets = items.filter(it => selectedItemIds.includes(it.id));
+                      targets.forEach(t => void removeInstalledItem(t));
+                      setSelectedItemIds([]);
+                      setSelectMode(false);
+                    }}
+                  >
+                    <Trash2 size={13} /> Eliminar ({selectedItemIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="sk-bulk-btn"
+                    onClick={() => {
+                      setSelectMode(false);
+                      setSelectedItemIds([]);
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="sk-mod-list">
               {filteredItems.length > 0 ? (
                 filteredItems.map(item => {
@@ -2428,20 +2456,29 @@ export default function InstancesPage({
 
                   return (
                     <div
-                      className={`sk-mod-item ${!item.enabled ? "disabled" : ""} ${compat.incompatible ? "incompatible" : ""}`}
+                      className={`sk-mod-item ${!item.enabled ? "disabled" : ""} ${compat.incompatible ? "incompatible" : ""} ${checked ? "selected" : ""}`}
                       key={item.id}
                     >
                       <div className="sk-mod-left">
                         {selectMode && (
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
+                          <button
+                            type="button"
+                            className={`sk-check-box ${checked ? "checked" : ""}`}
+                            onClick={e => {
+                              e.stopPropagation();
                               setSelectedItemIds(old =>
                                 old.includes(item.id) ? old.filter(x => x !== item.id) : [...old, item.id]
-                              )
-                            }
-                          />
+                              );
+                            }}
+                            aria-label={checked ? "Deseleccionar" : "Seleccionar"}
+                            aria-pressed={checked}
+                          >
+                            {checked && (
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </button>
                         )}
                         <div className="sk-mod-thumb-wrap">
                           <div

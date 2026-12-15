@@ -115,17 +115,7 @@ function SocialIconsBar({
     <div className="sk-right-socials" style={{ width: "100%" }}>
       <button
         type="button"
-        className="sk-social-btn"
-        style={{
-          width: "100%",
-          height: 36,
-          borderRadius: 10,
-          gap: 8,
-          padding: "0 12px",
-          fontSize: 12,
-          fontWeight: 600,
-          justifyContent: "center"
-        }}
+        className="sk-social-btn sk-github-pill"
         onClick={() => {
           void invoke("open_external_url", { url: "https://github.com/NotGerooo/noxen" }).catch(() =>
             onToast("No se pudo abrir GitHub")

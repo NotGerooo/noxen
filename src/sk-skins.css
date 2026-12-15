@@ -96,8 +96,8 @@
   border-radius: 16px;
   border: 1px solid var(--nx-border);
   background:
-    radial-gradient(62% 55% at 50% 44%, rgba(var(--nx-accent-rgb), 0.16), rgba(11, 12, 18, 0.92) 74%),
-    #0a0b10;
+    radial-gradient(64% 58% at 50% 44%, rgba(var(--nx-accent-rgb), 0.18), rgba(18, 20, 30, 0.44) 76%);
+  backdrop-filter: blur(10px);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -124,9 +124,10 @@
   gap: 3px;
   padding: 4px;
   border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(12, 13, 20, 0.86);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 18, 28, 0.66);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
 .sk-stage-dock button {
@@ -391,8 +392,14 @@
 
 /* === LIGHT THEME OVERRIDES === */
 html[data-sk-theme="light"] .sk-skins-title-wrap h1 { color: #11131a; }
-html[data-sk-theme="light"] .sk-stage-dock { background: rgba(255, 255, 255, 0.9); border-color: rgba(15, 23, 42, 0.12); }
-html[data-sk-theme="light"] .sk-active-user-pill, html[data-sk-theme="light"] .sk-cape-box, html[data-sk-theme="light"] .sk-cape-pill, html[data-sk-theme="light"] .sk-presets-panel, html[data-sk-theme="light"] .sk-preset-tile, html[data-sk-theme="light"] .sk-acc-create-bar, html[data-sk-theme="light"] .sk-acc-row { background: rgba(15, 23, 42, 0.03); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-skin-stage { background: radial-gradient(64% 58% at 50% 44%, rgba(var(--nx-accent-rgb), 0.14), rgba(255, 255, 255, 0.78) 76%); border-color: rgba(15, 23, 42, 0.1); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06); }
+html[data-sk-theme="light"] .sk-stage-dock { background: rgba(255, 255, 255, 0.84); border-color: rgba(15, 23, 42, 0.12); box-shadow: 0 8px 22px rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-stage-dock button { color: #475569; }
+html[data-sk-theme="light"] .sk-stage-dock button:hover { color: #11131a; }
+html[data-sk-theme="light"] .sk-stage-dock button.active, html[data-sk-theme="light"] .sk-cape-pill.active, html[data-sk-theme="light"] .sk-preset-tile.active { background: var(--nx-accent); border-color: var(--nx-accent); color: #ffffff; }
+html[data-sk-theme="light"] .sk-active-user-pill, html[data-sk-theme="light"] .sk-cape-pill { background: rgba(255, 255, 255, 0.72); border-color: rgba(15, 23, 42, 0.1); color: #334155; }
+html[data-sk-theme="light"] .sk-cape-box, html[data-sk-theme="light"] .sk-presets-panel, html[data-sk-theme="light"] .sk-acc-create-bar, html[data-sk-theme="light"] .sk-acc-row { background: rgba(255, 255, 255, 0.76); backdrop-filter: blur(10px); border-color: rgba(15, 23, 42, 0.09); }
+html[data-sk-theme="light"] .sk-preset-tile { background: rgba(15, 23, 42, 0.03); border-color: rgba(15, 23, 42, 0.06); color: #334155; }
 html[data-sk-theme="light"] .sk-preset-tile:hover { background: rgba(15, 23, 42, 0.07); color: #11131a; }
 html[data-sk-theme="light"] .sk-sync-pill-btn { background: #dcfce7; color: #15803d; }
 html[data-sk-theme="light"] .sk-sync-pill-btn:hover { background: #bbf7d0; }
