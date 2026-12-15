@@ -753,6 +753,7 @@ export default function InstancesPage({
         versionId: modpackUpdate.versionId,
         apiKey: cfKey
       });
+      await refreshLibraryFromDisk(true);
 
       setInstances(prev =>
         prev.map(i =>
@@ -1998,7 +1999,7 @@ export default function InstancesPage({
                     className="sk-popover-item"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      onToast?.(`Acceso directo de "${activeInstance.name}" creado`);
+                      void invoke<string>("create_instance_shortcut", { instanceId: activeInstance.id }).then(msg => onToast?.(msg)).catch(err => onToast?.(String(err)));
                     }}
                   >
                     <ExternalLink size={15} /> Crear acceso directo

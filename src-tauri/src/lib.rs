@@ -860,7 +860,18 @@ async fn get_minecraft_versions() -> Result<Vec<MinecraftVersion>, String> {
     }).collect())
 }
 
-async fn download_file(
+async fn download_file(client: reqwest::Client, url: String, path: PathBuf, expected_hash: Option<String>) -> Result<(), String> {
+    let mut last = String::new();
+    for n in 0..4u64 {
+        if n > 0 { tokio::time::sleep(std::time::Duration::from_millis(800 * n)).await; }
+        match download_file_once(client.clone(), url.clone(), path.clone(), expected_hash.clone()).await {
+            Ok(()) => return Ok(()),
+            Err(e) => { if e.contains("404") || e.contains("403") { return Err(e); } last = e; }
+        }
+    }
+    Err(last)
+}
+async fn download_file_once(
     client: reqwest::Client,
     url: String,
     path: PathBuf,
@@ -883,19 +894,22 @@ async fn download_file(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    let bytes = client.get(&url).send().await
-        .map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .bytes().await.map_err(|e| e.to_string())?;
+    let mut resp = client.get(&url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    let mut pn = path.as_os_str().to_owned(); pn.push(".part"); let part = PathBuf::from(pn);
+    let mut f = fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut h = Sha1::new();
+    while let Some(c) = resp.chunk().await.map_err(|e| e.to_string())? { std::io::Write::write_all(&mut f, &c).map_err(|e| e.to_string())?; h.update(&c); }
+    drop(f);
+    let got = format!("{:x}", h.finalize());
 
     if let Some(expected) = &expected_hash {
-        let actual = format!("{:x}", Sha1::digest(&bytes));
+        let actual = got;
         if !actual.eq_ignore_ascii_case(expected) {
-            return Err(format!("Verificación SHA-1 fallida: {}", path.display()));
+            let _ = fs::remove_file(&part); return Err(format!("SHA-1 fallido: {}", path.display()));
         }
     }
 
-    fs::write(path, bytes).map_err(|e| e.to_string())
+    fs::rename(&part, &path).map_err(|e| e.to_string())
 }
 
 async fn download_batch(
@@ -1666,7 +1680,7 @@ async fn launch_instance(
         ("${classpath_separator}".into(), ";".into()),
         ("${classpath}".into(), classpath_string.clone()),
         ("${launcher_name}".into(), "NOXEN".into()),
-        ("${launcher_version}".into(), "0.1.0".into()),
+        ("${launcher_version}".into(), env!("CARGO_PKG_VERSION").into()),
     ];
 
     let replace = |argument: String| {
@@ -1936,7 +1950,7 @@ async fn search_modrinth_mods(
             ("limit", "30"),
             ("index", index),
         ])
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -2027,7 +2041,7 @@ async fn search_modrinth_paged(
             ("offset", offset_str.as_str()),
             ("index", index),
         ])
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -2085,7 +2099,7 @@ async fn get_modrinth_versions(
 
     let response: serde_json::Value = client
         .get(&url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -2144,7 +2158,7 @@ async fn install_modrinth_mod(
 
     let version_data: serde_json::Value = client
         .get(&url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -2187,7 +2201,7 @@ async fn install_modrinth_mod(
     }
 
     let bytes = client.get(download_url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .bytes().await.map_err(|e| e.to_string())?;
@@ -2274,7 +2288,7 @@ async fn install_modrinth_modpack(
 
     let version_data: serde_json::Value = client
         .get(&format!("https://api.modrinth.com/v2/version/{}", version_id))
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -2300,7 +2314,7 @@ async fn install_modrinth_modpack(
 
     let _ = app.emit("install-progress", "Descargando paquete .mrpack...");
     let bytes = client.get(download_url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .bytes().await.map_err(|e| e.to_string())?;
@@ -2466,10 +2480,26 @@ async fn update_modpack_instance(
 ) -> Result<ModpackInstallResult, String> {
     let instances = load_instances(app.clone())?;
     let target = instances.iter().find(|i| i.id == instance_id).ok_or("Instancia no encontrada")?.clone();
-    if source == "curseforge" {
-        install_curseforge_modpack(project_id, version_id, target.name, api_key, app).await
+    let temp_name = format!("{} (actualizando {})", target.name, unix_now_secs());
+    let res = if source == "curseforge" {
+        install_curseforge_modpack(project_id, version_id, temp_name, api_key, app.clone()).await?
     } else {
-        install_modrinth_modpack(project_id, version_id, target.name, app).await
+        install_modrinth_modpack(project_id, version_id, temp_name, app.clone()).await?
+    };
+    match swap_modpack_into_instance(&app, &target.id, &res.instance.id, &res.instance.version, &res.instance.loader) {
+        Ok(updated) => Ok(ModpackInstallResult {
+            instance: updated,
+            installed_files: res.installed_files,
+            message: res.message,
+        }),
+        Err(e) => {
+            let _ = delete_instance_directory(res.instance.id.clone(), app.clone());
+            if let Ok(mut list) = load_instances(app.clone()) {
+                list.retain(|i| i.id != res.instance.id);
+                let _ = save_instances(app.clone(), list);
+            }
+            Err(e)
+        }
     }
 }
 
@@ -2488,7 +2518,7 @@ async fn get_modrinth_author_avatar(
 
     let response = client
         .get(&url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?;
 
     if response.status().as_u16() == 404 {
@@ -2500,6 +2530,106 @@ async fn get_modrinth_author_avatar(
         .json().await.map_err(|e| e.to_string())?;
 
     Ok(data["avatar_url"].as_str().map(String::from))
+}
+
+fn merge_move_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if to.exists() {
+            if from.is_dir() && to.is_dir() {
+                merge_move_dir(&from, &to)?;
+            }
+            continue;
+        }
+        if fs::rename(&from, &to).is_err() {
+            if from.is_dir() {
+                copy_dir_filtered(&from, &to, false)?;
+            } else {
+                fs::copy(&from, &to).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn swap_modpack_into_instance(
+    app: &AppHandle,
+    old_id: &str,
+    temp_id: &str,
+    new_version: &str,
+    new_loader: &str,
+) -> Result<Instance, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let minecraft = root.join(".minecraft");
+    let old_dir = instance_game_directory(&minecraft, old_id)?;
+    let new_dir = instance_game_directory(&minecraft, temp_id)?;
+    if old_dir == new_dir {
+        return Err("La instancia temporal coincide con la original".into());
+    }
+    let keep = [
+        "saves", "screenshots", "options.txt", "optionsof.txt", "optionsshaders.txt",
+        "servers.dat", "logs", "crash-reports", "resourcepacks", "shaderpacks",
+        "noxen.instance.json", "icon.png",
+    ];
+    if old_dir.is_dir() {
+        for entry in fs::read_dir(&old_dir).map_err(|e| e.to_string())?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if keep.contains(&name.as_str()) {
+                continue;
+            }
+            let p = entry.path();
+            let removed = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+            removed.map_err(|e| format!("No se pudo limpiar la instancia (Minecraft abierto?): {e}"))?;
+        }
+    }
+    fs::create_dir_all(&old_dir).map_err(|e| e.to_string())?;
+    merge_move_dir(&new_dir, &old_dir)?;
+    let _ = fs::remove_dir_all(&new_dir);
+    let mut list = load_instances(app.clone())?;
+    list.retain(|i| i.id != temp_id);
+    let idx = list.iter().position(|i| i.id == old_id).ok_or("Instancia no encontrada")?;
+    list[idx].version = new_version.to_string();
+    list[idx].loader = new_loader.to_string();
+    let updated = list[idx].clone();
+    save_instances(app.clone(), list)?;
+    Ok(updated)
+}
+
+#[tauri::command]
+fn get_launch_instance_arg() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let pos = args.iter().position(|a| a == "--instance")?;
+    let id = args.get(pos + 1)?.trim().to_string();
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        return None;
+    }
+    Some(id)
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn create_instance_shortcut(instance_id: String, app: AppHandle) -> Result<String, String> {
+    let list = load_instances(app.clone())?;
+    let inst = list.iter().find(|i| i.id == instance_id).ok_or("Instancia no encontrada")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_dir = exe.parent().ok_or("No se pudo obtener la carpeta del ejecutable")?.to_path_buf();
+    let desktop = app.path().desktop_dir().map_err(|e| e.to_string())?;
+    let lnk_path = desktop.join(format!("{}.lnk", sanitize_folder_name(&inst.name)));
+    let mut link = mslnk::ShellLink::new(&exe).map_err(|e| e.to_string())?;
+    link.set_arguments(Some(format!("--instance {}", inst.id)));
+    link.set_working_dir(Some(exe_dir.to_string_lossy().to_string()));
+    link.set_icon_location(Some(exe.to_string_lossy().to_string()));
+    link.set_name(Some(inst.name.clone()));
+    link.create_lnk(&lnk_path).map_err(|e| e.to_string())?;
+    Ok(format!("Acceso directo de \"{}\" creado en el Escritorio", inst.name))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn create_instance_shortcut(_instance_id: String, _app: AppHandle) -> Result<String, String> {
+    Err("Solo disponible en Windows".into())
 }
 
 fn encode_base64(input: &[u8]) -> String {
@@ -2532,6 +2662,16 @@ fn resolve_safe_subpath(base: &Path, sub: &str) -> Result<PathBuf, String> {
     Ok(base.join(rel))
 }
 
+fn cached_sha1(path: &Path, meta: &fs::Metadata) -> Option<String> {
+    use std::collections::HashMap; use std::sync::{Mutex, OnceLock};
+    static C: OnceLock<Mutex<HashMap<PathBuf, (u64, u64, String)>>> = OnceLock::new();
+    let mt = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let c = C.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((l, m, h)) = c.lock().ok()?.get(path) { if *l == meta.len() && *m == mt { return Some(h.clone()); } }
+    let h = format!("{:x}", Sha1::digest(&fs::read(path).ok()?));
+    c.lock().ok()?.insert(path.to_path_buf(), (meta.len(), mt, h.clone()));
+    Some(h)
+}
 fn dir_size_bytes(path: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(path) else { return 0; };
     let mut total = 0u64;
@@ -2555,7 +2695,10 @@ struct WorldInfo {
 }
 
 #[tauri::command]
-fn list_instance_worlds(instance_id: String, app: AppHandle) -> Result<Vec<WorldInfo>, String> {
+async fn list_instance_worlds(instance_id: String, app: AppHandle) -> Result<Vec<WorldInfo>, String> {
+    tokio::task::spawn_blocking(move || list_instance_worlds_blocking(instance_id, app)).await.map_err(|e| e.to_string())?
+}
+fn list_instance_worlds_blocking(instance_id: String, app: AppHandle) -> Result<Vec<WorldInfo>, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     let game_dir = instance_game_directory(&minecraft, &instance_id)?;
@@ -2601,7 +2744,7 @@ fn list_instance_worlds(instance_id: String, app: AppHandle) -> Result<Vec<World
 #[derive(Serialize)]
 struct ScreenshotInfo {
     name: String,
-    data_url: String,
+    path: String,
     modified_secs: u64,
 }
 
@@ -2623,17 +2766,7 @@ fn list_instance_screenshots(instance_id: String, app: AppHandle) -> Result<Vec<
         }
         let name = entry.file_name().to_string_lossy().to_string();
         let lower = name.to_ascii_lowercase();
-        let mime = if lower.ends_with(".png") {
-            "image/png"
-        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-            "image/jpeg"
-        } else {
-            continue;
-        };
-        let Ok(bytes) = fs::read(&path) else { continue; };
-        if bytes.len() > 8_000_000 {
-            continue;
-        }
+        if !(lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")) { continue; }
         let modified_secs = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -2643,7 +2776,7 @@ fn list_instance_screenshots(instance_id: String, app: AppHandle) -> Result<Vec<
             .unwrap_or(0);
         items.push(ScreenshotInfo {
             name,
-            data_url: format!("data:{};base64,{}", mime, encode_base64(&bytes)),
+            path: path.to_string_lossy().to_string(),
             modified_secs,
         });
     }
@@ -2717,7 +2850,10 @@ fn delete_instance_entry(
 }
 
 #[tauri::command]
-fn read_instance_log(instance_id: String, app: AppHandle) -> Result<String, String> {
+async fn read_instance_log(instance_id: String, app: AppHandle) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || read_instance_log_blocking(instance_id, app)).await.map_err(|e| e.to_string())?
+}
+fn read_instance_log_blocking(instance_id: String, app: AppHandle) -> Result<String, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     let game_dir = instance_game_directory(&minecraft, &instance_id)?;
@@ -2750,7 +2886,10 @@ struct DiskModInfo {
 }
 
 #[tauri::command]
-fn sync_instance_mods(instance_id: String, app: AppHandle) -> Result<Vec<DiskModInfo>, String> {
+async fn sync_instance_mods(instance_id: String, app: AppHandle) -> Result<Vec<DiskModInfo>, String> {
+    tokio::task::spawn_blocking(move || sync_instance_mods_blocking(instance_id, app)).await.map_err(|e| e.to_string())?
+}
+fn sync_instance_mods_blocking(instance_id: String, app: AppHandle) -> Result<Vec<DiskModInfo>, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     let game_dir = instance_game_directory(&minecraft, &instance_id)?;
@@ -2781,8 +2920,8 @@ fn sync_instance_mods(instance_id: String, app: AppHandle) -> Result<Vec<DiskMod
             {
                 let sha1 = entry.metadata().ok()
                     .filter(|m| m.len() <= 67_108_864)
-                    .and_then(|_| fs::read(&path).ok())
-                    .map(|b| format!("{:x}", Sha1::digest(&b)));
+                    .and_then(|m| cached_sha1(&path, &m))
+                    .filter(|h| !h.is_empty());
                 results.push(DiskModInfo {
                     file_name: fname,
                     content_type: kind.to_string(),
@@ -2880,7 +3019,7 @@ async fn ensure_csl_mod(game_dir: &Path, loader: &str, mc_version: &str) -> Resu
 
     let client = reqwest::Client::new();
     let url = "https://api.modrinth.com/v2/project/customskinloader/version";
-    if let Ok(resp) = client.get(url).header("User-Agent", "NOXEN/0.1.0").send().await {
+    if let Ok(resp) = client.get(url).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
         if let Ok(versions) = resp.json::<serde_json::Value>().await {
             if let Some(arr) = versions.as_array() {
                 for v in arr {
@@ -2894,7 +3033,7 @@ async fn ensure_csl_mod(game_dir: &Path, loader: &str, mc_version: &str) -> Resu
                             if let Some(file) = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| files.first()) {
                                 if let Some(dl_url) = file["url"].as_str() {
                                     if let Some(fname) = file["filename"].as_str() {
-                                        if let Ok(res_dl) = client.get(dl_url).header("User-Agent", "NOXEN/0.1.0").send().await {
+                                        if let Ok(res_dl) = client.get(dl_url).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
                                             if let Ok(res_bytes) = res_dl.error_for_status() {
                                                 if let Ok(bytes) = res_bytes.bytes().await {
                                                     let _ = fs::write(mods_dir.join(fname), bytes);
@@ -3055,7 +3194,7 @@ async fn fetch_texture_data_url(url: String) -> Result<String, String> {
     let client = reqwest::Client::new();
     let bytes = client
         .get(&url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .bytes().await.map_err(|e| e.to_string())?;
@@ -3078,7 +3217,7 @@ async fn fetch_mc_player_skin(username: String) -> Result<FetchedPlayerSkin, Str
     let client = reqwest::Client::new();
     let profile: serde_json::Value = client
         .get(&format!("https://api.ashcon.app/mojang/v2/user/{}", clean))
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|_| "No se encontró el jugador en Mojang".to_string())?
         .json().await.map_err(|e| e.to_string())?;
@@ -3110,7 +3249,7 @@ fn cf_base_url(api_key: &Option<String>) -> &'static str {
 }
 
 fn cf_apply_auth(req: reqwest::RequestBuilder, api_key: &Option<String>) -> reqwest::RequestBuilder {
-    let req = req.header("User-Agent", "NOXEN/0.1.0").header("Accept", "application/json");
+    let req = req.header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).header("Accept", "application/json");
     if let Some(k) = api_key {
         if !k.trim().is_empty() {
             return req.header("x-api-key", k.trim());
@@ -3315,7 +3454,7 @@ async fn install_curseforge_file(
         .unwrap_or_else(|| cf_fallback_cdn_url(fid_num, filename));
 
     let bytes = client.get(&download_url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|_| "El autor desactivó las descargas externas en CurseForge para este archivo.".to_string())?
         .bytes().await.map_err(|e| e.to_string())?;
@@ -3405,7 +3544,7 @@ async fn install_curseforge_modpack(
 
     let _ = app.emit("install-progress", "Descargando paquete CurseForge (.zip)...");
     let bytes = client.get(&download_url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?
         .bytes().await.map_err(|e| e.to_string())?;
@@ -5033,7 +5172,7 @@ async fn ensure_java_for_mc(
 
     let resp = client
         .get(&url)
-        .header("User-Agent", "NoxenLauncher/0.1.0")
+        .header("User-Agent", concat!("NoxenLauncher/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|e| format!("No se pudo descargar Java {required}. Verifica tu internet: {e}"))?;
@@ -5357,7 +5496,7 @@ async fn fetch_modrinth_project_meta(
     let url = format!("https://api.modrinth.com/v2/project/{}", project_id);
     let data: serde_json::Value = client
         .get(&url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .ok()?
@@ -5410,7 +5549,7 @@ async fn resolve_and_install_modrinth_deps(
 
         let ver_json: serde_json::Value = if let Some(ref vid) = opt_vid {
             let u = format!("https://api.modrinth.com/v2/version/{}", vid);
-            match client.get(&u).header("User-Agent", "NOXEN/0.1.0").send().await {
+            match client.get(&u).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
                 Ok(r) if r.status().is_success() => match r.json().await {
                     Ok(v) => v,
                     Err(_) => continue,
@@ -5424,7 +5563,7 @@ async fn resolve_and_install_modrinth_deps(
                 "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}",
                 pid, loaders_json, gv_json
             );
-            let arr: Vec<serde_json::Value> = match client.get(&u).header("User-Agent", "NOXEN/0.1.0").send().await {
+            let arr: Vec<serde_json::Value> = match client.get(&u).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
                 Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
                 _ => Vec::new(),
             };
@@ -5435,7 +5574,7 @@ async fn resolve_and_install_modrinth_deps(
                     "https://api.modrinth.com/v2/project/{}/version?loaders={}",
                     pid, loaders_json
                 );
-                let arr_any: Vec<serde_json::Value> = match client.get(&u_any).header("User-Agent", "NOXEN/0.1.0").send().await {
+                let arr_any: Vec<serde_json::Value> = match client.get(&u_any).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
                     Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
                     _ => Vec::new(),
                 };
@@ -5481,7 +5620,7 @@ async fn resolve_and_install_modrinth_deps(
         let dest = target_dir.join(filename);
         let disabled_dest = target_dir.join(format!("{filename}.disabled"));
         if !dest.exists() && !disabled_dest.exists() {
-            if let Ok(resp) = client.get(dl_url).header("User-Agent", "NOXEN/0.1.0").send().await {
+            if let Ok(resp) = client.get(dl_url).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
                 if resp.status().is_success() {
                     if let Ok(bytes) = resp.bytes().await {
                         if fs::write(&dest, &bytes).is_ok() {
@@ -5623,7 +5762,7 @@ async fn resolve_and_install_cf_deps(
         let dest = target_dir.join(&filename);
         let disabled_dest = target_dir.join(format!("{filename}.disabled"));
         if !dest.exists() && !disabled_dest.exists() {
-            if let Ok(resp) = client.get(&dl_url).header("User-Agent", "NOXEN/0.1.0").send().await {
+            if let Ok(resp) = client.get(&dl_url).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
                 if resp.status().is_success() {
                     if let Ok(bytes) = resp.bytes().await {
                         if fs::write(&dest, &bytes).is_ok() {
@@ -5696,7 +5835,7 @@ async fn check_app_update() -> Result<Option<AppUpdateInfo>, String> {
     let client = reqwest::Client::new();
     let resp = client
         .get("https://api.github.com/repos/NotGerooo/noxen/releases/latest")
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -5798,7 +5937,7 @@ async fn download_and_apply_update(
     let client = reqwest::Client::new();
     let mut resp = client
         .get(&download_url)
-        .header("User-Agent", "NOXEN/0.1.0")
+        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|e| format!("Error descargando actualización: {e}"))?
@@ -5980,6 +6119,8 @@ pub fn run() {
             open_external_url,
             get_playtime_stats,
             read_instance_keybinds,
+            get_launch_instance_arg,
+            create_instance_shortcut,
             save_instance_keybinds
         ])
         .run(tauri::generate_context!())

@@ -30,6 +30,7 @@ import {
   saveUiSettings
 } from "./settingsStore";
 import SkSelect from "./SkSelect";
+import { APP_VERSION } from "./appVersion";
 
 type SettingsTab =
   | "general"
@@ -301,7 +302,7 @@ export default function SettingsModal({
           </nav>
 
           <div className="sk-modal-sysinfo">
-            <span>Noxen 0.1.1 Beta</span>
+            <span>Noxen {APP_VERSION} Beta</span>
             <span>Windows 11</span>
           </div>
         </aside>
@@ -942,7 +943,7 @@ export default function SettingsModal({
                       <NoxenLogo size={36} variant="badge" />
                     </div>
                     <div className="sk-setting-copy">
-                      <strong>Noxen Launcher 0.1.1 Beta</strong>
+                      <strong>Noxen Launcher {APP_VERSION} Beta</strong>
                       <span>Construido con Tauri v2 + React 19 + TypeScript</span>
                     </div>
                   </div>

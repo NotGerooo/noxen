@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   ArrowUp,
   Copy,
@@ -24,7 +24,7 @@ interface WorldInfo {
 
 interface ScreenshotInfo {
   name: string;
-  data_url: string;
+  path: string;
   modified_secs: number;
 }
 
@@ -251,7 +251,7 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
                 className="sk-gallery-card"
                 onClick={() => setPreviewShot(s)}
               >
-                <img src={s.data_url} alt={s.name} />
+                <img src={convertFileSrc(s.path)} alt={s.name} loading="lazy" decoding="async" />
                 <span>{s.name}</span>
               </button>
             ))}
@@ -267,7 +267,7 @@ export default function InstanceTabsContent({ instanceId, tab, onToast }: Props)
                   <X size={15} />
                 </button>
               </div>
-              <img src={previewShot.data_url} alt={previewShot.name} />
+              <img src={convertFileSrc(previewShot.path)} alt={previewShot.name} />
             </div>
           </div>
         )}

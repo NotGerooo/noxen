@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -42,6 +42,7 @@ import SkinsPage from "./SkinsPage";
 import { extractHeadFromSkin, getActiveAccount, loadAccountsState, saveAccountsState } from "./accountsStore";
 import { getPresetMeta, loadCustomIcons } from "./instanceIcons";
 import { applyAppearanceToDom, loadUiSettings } from "./settingsStore";
+import { APP_VERSION } from "./appVersion";
 
 type Page = "Home" | "Instancias" | "Mods" | "Skins";
 
@@ -519,6 +520,19 @@ function App() {
     setPage("Instancias");
   };
 
+  const launchArgHandled = useRef(false);
+  useEffect(() => {
+    if (splashVisible || launchArgHandled.current || instances.length === 0) return;
+    launchArgHandled.current = true;
+    void invoke<string | null>("get_launch_instance_arg")
+      .then(id => {
+        if (!id) return;
+        const inst = instances.find(i => i.id === id);
+        if (inst) void handlePlayInstance(inst);
+      })
+      .catch(() => {});
+  }, [splashVisible, instances]);
+
   const showRightRail = layoutMode === "modern" && !instanceBrowser && (page === "Home" || page === "Instancias");
 
   return (
@@ -531,7 +545,7 @@ function App() {
           <div className="sk-logo-mark">
             <NoxenLogoSvg />
           </div>
-          <span className="sk-brand-title">Noxen 0.1.1</span>
+          <span className="sk-brand-title">Noxen {APP_VERSION}</span>
           <span className="sk-beta-badge">Beta</span>
         </div>
 

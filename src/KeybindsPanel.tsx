@@ -309,7 +309,7 @@ const BUILTIN_PRESETS: ComboPreset[] = [
 ];
 
 function isLegacyVersion(version: string): boolean {
-  const m = version.match(/^1\\.(\\d+)/);
+  const m = version.match(/^1\.(\d+)/);
   if (!m) return false;
   return Number(m[1]) <= 12;
 }
@@ -331,14 +331,14 @@ function formatKeyLabel(code: string, modifier?: string | null): string {
   const foundKey = [...KEYBOARD_ROWS.flat(), ...MOUSE_KEYS].find(k => k.code === code);
   const base = foundKey
     ? foundKey.label
-    : code.replace(/^key\\.keyboard\\./, "").replace(/^key\\.mouse\\./, "Ratón ").replace(/\\./g, " ").toUpperCase();
+    : code.replace(/^key\.keyboard\./, "").replace(/^key\.mouse\./, "Ratón ").replace(/\./g, " ").toUpperCase();
   if (!modifier) return base;
   const modLabel = modifier === "CONTROL" ? "Ctrl" : modifier === "SHIFT" ? "Shift" : modifier === "ALT" ? "Alt" : modifier;
   return `${modLabel} + ${base}`;
 }
 
 function humanizeModKeyId(keyId: string): string {
-  const clean = keyId.replace(/^key\\./, "");
+  const clean = keyId.replace(/^key\./, "");
   const parts = clean.split(/[._-]+/).filter(Boolean);
   return parts
     .map(p => p.charAt(0).toUpperCase() + p.slice(1))
