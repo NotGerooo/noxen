@@ -32,7 +32,12 @@ struct Instance {
     #[serde(default)]
     pre_launch_hook: Option<String>,
     #[serde(default)]
-    post_exit_hook: Option<String>,}
+    post_exit_hook: Option<String>,
+    #[serde(default)]
+    play_time_secs: u64,
+    #[serde(default)]
+    last_played_at: Option<u64>,
+}
 
 #[derive(Serialize)]
 struct JavaInfo {
@@ -382,8 +387,10 @@ fn load_instances(app: AppHandle) -> Result<Vec<Instance>, String> {
         window_height: None,
         fullscreen: None,
         pre_launch_hook: None,
-        post_exit_hook: None
-    });
+        post_exit_hook: None,
+                        play_time_secs: 0,
+                        last_played_at: None,
+                    });
                     changed = true;
                 }
             }
@@ -401,14 +408,240 @@ fn load_instances(app: AppHandle) -> Result<Vec<Instance>, String> {
 #[tauri::command]
 fn save_instances(
     app: AppHandle,
-    instances: Vec<Instance>,
+    mut instances: Vec<Instance>,
 ) -> Result<(), String> {
     let path = instances_file(&app)?;
+    if path.exists() {
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(existing) = serde_json::from_str::<Vec<Instance>>(&content) {
+                let mut disk_map: std::collections::HashMap<String, (u64, Option<u64>)> = std::collections::HashMap::new();
+                for item in existing {
+                    disk_map.insert(item.id, (item.play_time_secs, item.last_played_at));
+                }
+                for inst in instances.iter_mut() {
+                    if let Some((disk_secs, disk_last)) = disk_map.get(&inst.id) {
+                        if *disk_secs > inst.play_time_secs {
+                            inst.play_time_secs = *disk_secs;
+                        }
+                        inst.last_played_at = match (inst.last_played_at, *disk_last) {
+                            (Some(a), Some(b)) => Some(a.max(b)),
+                            (Some(a), None) => Some(a),
+                            (None, Some(b)) => Some(b),
+                            (None, None) => None,
+                        };
+                    }
+                }
+            }
+        }
+    }
 
     let json = serde_json::to_string_pretty(&instances)
         .map_err(|e| e.to_string())?;
 
     fs::write(path, json).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PlaytimeSession {
+    instance_id: String,
+    started_at: u64,
+    duration_secs: u64,
+    date: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct PlaytimeData {
+    #[serde(default)]
+    daily_secs: std::collections::HashMap<String, u64>,
+    #[serde(default)]
+    sessions: Vec<PlaytimeSession>,
+}
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn local_date_string() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct SystemTimeWin {
+            w_year: u16,
+            w_month: u16,
+            w_day_of_week: u16,
+            w_day: u16,
+            w_hour: u16,
+            w_minute: u16,
+            w_second: u16,
+            w_milliseconds: u16,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTimeWin);
+        }
+        let mut st = SystemTimeWin {
+            w_year: 0, w_month: 0, w_day_of_week: 0, w_day: 0,
+            w_hour: 0, w_minute: 0, w_second: 0, w_milliseconds: 0,
+        };
+        unsafe { GetLocalTime(&mut st); }
+        return format!("{:04}-{:02}-{:02}", st.w_year, st.w_month, st.w_day);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let days = (unix_now_secs() / 86400) as i64;
+        let z = days + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = (z - era * 146097) as u64;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = (yoe as i64) + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = y + if m <= 2 { 1 } else { 0 };
+        format!("{:04}-{:02}-{:02}", year, m, d)
+    }
+}
+
+fn playtime_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = root.join(".minecraft");
+    let _ = fs::create_dir_all(&dir);
+    Ok(dir.join("noxen_playtime.json"))
+}
+
+#[tauri::command]
+fn get_playtime_stats(app: AppHandle) -> Result<PlaytimeData, String> {
+    let path = playtime_file(&app)?;
+    if !path.exists() {
+        return Ok(PlaytimeData::default());
+    }
+    let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    Ok(serde_json::from_str::<PlaytimeData>(&raw).unwrap_or_default())
+}
+
+fn record_instance_playtime(app: &AppHandle, instance_id: &str, started_at: u64, duration_secs: u64) {
+    if duration_secs == 0 {
+        return;
+    }
+    let now_ts = unix_now_secs();
+    if let Ok(mut list) = load_instances(app.clone()) {
+        let mut changed = false;
+        for inst in list.iter_mut() {
+            if inst.id == instance_id {
+                inst.play_time_secs = inst.play_time_secs.saturating_add(duration_secs);
+                inst.last_played_at = Some(now_ts);
+                changed = true;
+                break;
+            }
+        }
+        if changed {
+            let _ = save_instances(app.clone(), list);
+        }
+    }
+    if let Ok(pt_path) = playtime_file(app) {
+        let mut data = fs::read_to_string(&pt_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<PlaytimeData>(&s).ok())
+            .unwrap_or_default();
+        let today = local_date_string();
+        let entry = data.daily_secs.entry(today.clone()).or_insert(0);
+        *entry = entry.saturating_add(duration_secs);
+        data.sessions.push(PlaytimeSession {
+            instance_id: instance_id.to_string(),
+            started_at,
+            duration_secs,
+            date: today,
+        });
+        if data.sessions.len() > 500 {
+            let excess = data.sessions.len() - 500;
+            data.sessions.drain(0..excess);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&data) {
+            let _ = fs::write(pt_path, json);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_minecraft_window_ready(target_pid: u32) -> bool {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct WindowSearch {
+        target_pid: u32,
+        found: bool,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32, l_param: isize) -> i32;
+        fn GetWindowThreadProcessId(h_wnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+        fn IsWindowVisible(h_wnd: *mut c_void) -> i32;
+        fn GetWindowTextLengthW(h_wnd: *mut c_void) -> i32;
+        fn GetWindowTextW(h_wnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
+    }
+    unsafe extern "system" fn enum_proc(hwnd: *mut c_void, l_param: isize) -> i32 {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let state = &mut *(l_param as *mut WindowSearch);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != state.target_pid {
+                return 1;
+            }
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return 1;
+            }
+            let mut buf = vec![0u16; (len as usize) + 1];
+            let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if copied > 0 {
+                let title = String::from_utf16_lossy(&buf[..copied as usize]).to_ascii_lowercase();
+                if !title.trim().is_empty() && !title.contains("early loading") && !title.contains("fml early") {
+                    state.found = true;
+                    return 0;
+                }
+            }
+            1
+        }
+    }
+    let mut search = WindowSearch { target_pid, found: false };
+    unsafe { EnumWindows(enum_proc, (&mut search as *mut WindowSearch) as isize); }
+    search.found
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_minecraft_window_ready(_target_pid: u32) -> bool { false }
+
+fn has_minecraft_log_ready(game_dir: &Path, offset: &mut u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let log_path = game_dir.join("logs").join("latest.log");
+    let Ok(mut file) = fs::File::open(&log_path) else { return false; };
+    let Ok(meta) = file.metadata() else { return false; };
+    let len = meta.len();
+    if len < *offset {
+        *offset = 0;
+    }
+    if len == *offset {
+        return false;
+    }
+    if file.seek(SeekFrom::Start(*offset)).is_err() {
+        return false;
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    *offset = len;
+    let text = String::from_utf8_lossy(&buf);
+    text.contains("OpenAL initialized")
+        || text.contains("Sound engine started")
+        || (text.contains("Created:") && text.contains("atlas"))
+        || text.contains("Narrator library")
 }
 
 fn sanitize_folder_name(name: &str) -> String {
@@ -1552,27 +1785,66 @@ async fn launch_instance(
     sync_global_skin_to_instance(&minecraft, &game_directory, &username);
     let _ = app.emit("install-progress", "Iniciando Minecraft...");
 
+    let mut log_offset = fs::metadata(game_directory.join("logs").join("latest.log"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let spawn_instant = std::time::Instant::now();
+    let started_unix = unix_now_secs();
     let mut child = command.spawn().map_err(|e| format!("No se pudo iniciar Minecraft: {e}"))?;
+    let child_pid = child.id();
     let app_handle = app.clone();
     let watched_id = instance_id.clone();
     let watched_dir = game_directory.clone();
     std::thread::spawn(move || {
-        let status = child.wait();
+        let mut running_emitted = false;
+        let exit_status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Ok(s),
+                Ok(None) => {
+                    if !running_emitted {
+                        let win_ready = is_minecraft_window_ready(child_pid);
+                        let log_ready = has_minecraft_log_ready(&watched_dir, &mut log_offset);
+                        if win_ready || log_ready {
+                            running_emitted = true;
+                            let _ = app_handle.emit(
+                                "minecraft-running",
+                                serde_json::json!({ "instanceId": watched_id }),
+                            );
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        let elapsed_secs = spawn_instant.elapsed().as_secs();
         if !post_hook.is_empty() {
             let _ = run_hook_command(&post_hook, &watched_dir);
         }
-        let (code, crashed) = match status {
+        let (code, crashed) = match exit_status {
             Ok(s) => (s.code(), !s.success()),
             Err(_) => (None, true),
         };
+        let recorded_secs = if running_emitted || (!crashed && elapsed_secs >= 3) {
+            elapsed_secs.max(1)
+        } else {
+            0
+        };
+        if recorded_secs > 0 {
+            record_instance_playtime(&app_handle, &watched_id, started_unix, recorded_secs);
+        }
         let _ = app_handle.emit(
             "minecraft-exited",
             serde_json::json!({
                 "instanceId": watched_id,
                 "code": code,
-                "crashed": crashed
+                "crashed": crashed,
+                "playTimeSecs": recorded_secs
             }),
         );
+        if recorded_secs > 0 {
+            let _ = app_handle.emit("playtime-updated", ());
+        }
     });
 
     Ok(format!("Minecraft se está iniciando con el usuario {username}."))
@@ -2165,7 +2437,9 @@ async fn install_modrinth_modpack(
         window_height: None,
         fullscreen: None,
         pre_launch_hook: None,
-        post_exit_hook: None
+        post_exit_hook: None,
+        play_time_secs: 0,
+        last_played_at: None,
     };
 
     let mut instances = load_instances(app.clone())?;
@@ -3265,7 +3539,9 @@ async fn install_curseforge_modpack(
         window_height: None,
         fullscreen: None,
         pre_launch_hook: None,
-        post_exit_hook: None
+        post_exit_hook: None,
+        play_time_secs: 0,
+        last_played_at: None,
     };
 
     let mut instances = load_instances(app.clone())?;
@@ -3487,7 +3763,9 @@ fn duplicate_instance_directory(
         window_height: None,
         fullscreen: None,
         pre_launch_hook: None,
-        post_exit_hook: None
+        post_exit_hook: None,
+        play_time_secs: 0,
+        last_played_at: None,
     };
     let mut updated = load_instances(app.clone())?;
     updated.push(cloned.clone());
@@ -4294,7 +4572,9 @@ async fn import_instance_package(
         window_height: None,
         fullscreen: None,
         pre_launch_hook: None,
-        post_exit_hook: None
+        post_exit_hook: None,
+        play_time_secs: 0,
+        last_played_at: None,
     };
 
     let folder_meta = serde_json::json!({
@@ -5580,7 +5860,8 @@ pub fn run() {
             launch_uninstaller,
             check_app_update,
             download_and_apply_update,
-            open_external_url
+            open_external_url,
+            get_playtime_stats
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

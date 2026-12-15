@@ -51,6 +51,20 @@ interface InstanceSummary {
   version: string;
   loader: string;
   icon_preset?: string;
+  play_time_secs?: number;
+  last_played_at?: number | null;
+}
+
+interface PlaytimeSession {
+  instance_id: string;
+  started_at: number;
+  duration_secs: number;
+  date: string;
+}
+
+interface PlaytimeStats {
+  daily_secs: Record<string, number>;
+  sessions: PlaytimeSession[];
 }
 
 interface NewsItem {
@@ -141,6 +155,7 @@ function App() {
   const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [launchStatus, setLaunchStatus] = useState<InstanceLaunchStatus | null>(null);
+  const [playtimeStats, setPlaytimeStats] = useState<PlaytimeStats>({ daily_secs: {}, sessions: [] });
   const [quickTip, setQuickTip] = useState<{ label: string; top: number; left: number } | null>(null);
   const [layoutMode, setLayoutMode] = useState<"modern" | "classic">(() => loadUiSettings().layoutMode);
   const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
@@ -153,6 +168,46 @@ function App() {
     source: string;
     dependencies: { name: string; iconUrl: string | null; fileName: string }[];
   } | null>(null);
+
+  const refreshPlaytimeAndInstances = () => {
+    invoke<PlaytimeStats>("get_playtime_stats")
+      .then(setPlaytimeStats)
+      .catch(() => {});
+    invoke<InstanceSummary[]>("load_instances")
+      .then(setInstances)
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshPlaytimeAndInstances();
+    let active = true;
+    const unlisteners: (() => void)[] = [];
+    void listen<{ instanceId: string }>("minecraft-running", event => {
+      if (!active) return;
+      const id = event.payload?.instanceId;
+      if (!id) return;
+      setLaunchStatus({ instanceId: id, phase: "running", label: "En ejecución" });
+    }).then(fn => { if (active) unlisteners.push(fn); else fn(); });
+    void listen<{ instanceId: string; code: number | null; crashed: boolean }>("minecraft-exited", event => {
+      if (!active) return;
+      const { instanceId, code, crashed } = event.payload || {};
+      setLaunchStatus(prev => (prev && prev.instanceId === instanceId ? null : prev));
+      if (crashed && code !== null && code !== 0) {
+        showToast(`La instancia cerró con error (código ${code})`, true);
+      }
+      refreshPlaytimeAndInstances();
+      window.dispatchEvent(new CustomEvent("noxen-playtime-updated"));
+    }).then(fn => { if (active) unlisteners.push(fn); else fn(); });
+    void listen("playtime-updated", () => {
+      if (!active) return;
+      refreshPlaytimeAndInstances();
+      window.dispatchEvent(new CustomEvent("noxen-playtime-updated"));
+    }).then(fn => { if (active) unlisteners.push(fn); else fn(); });
+    return () => {
+      active = false;
+      unlisteners.forEach(fn => fn());
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -357,8 +412,22 @@ function App() {
     };
   }, [page]);
 
+  useEffect(() => {
+    if (page === "Instancias" && (requestedLibraryNonce > 0 || requestedCreateNonce > 0)) {
+      setRequestedLibraryNonce(0);
+      setRequestedCreateNonce(0);
+    }
+  }, [page, requestedLibraryNonce, requestedCreateNonce]);
+
   const handlePlayInstance = async (inst: InstanceSummary) => {
     if (launchingId) return;
+    if (
+      launchStatus &&
+      launchStatus.instanceId === inst.id &&
+      (launchStatus.phase === "installing" || launchStatus.phase === "launching" || launchStatus.phase === "running")
+    ) {
+      return;
+    }
     setLaunchingId(inst.id);
     const ui = loadUiSettings();
     let unlisten: (() => void) | undefined;
@@ -368,7 +437,7 @@ function App() {
         const msg = String(event.payload || "").trim();
         if (!msg) return;
         setLaunchStatus(prev =>
-          prev && prev.instanceId === inst.id
+          prev && prev.instanceId === inst.id && prev.phase !== "running"
             ? { ...prev, label: msg.length > 34 ? `${msg.slice(0, 34)}...` : msg }
             : prev
         );
@@ -396,14 +465,12 @@ function App() {
         instanceId: inst.id,
         username
       });
-      setLaunchStatus({ instanceId: inst.id, phase: "running", label: "En ejecución" });
-      showToast(result || `${inst.name} iniciado`, true);
-
-      window.setTimeout(() => {
-        setLaunchStatus(prev =>
-          prev && prev.instanceId === inst.id && prev.phase === "running" ? null : prev
-        );
-      }, 22000);
+      setLaunchStatus(prev =>
+        prev && prev.instanceId === inst.id && prev.phase === "running"
+          ? prev
+          : { instanceId: inst.id, phase: "launching", label: "Iniciando..." }
+      );
+      showToast(result || `Iniciando ${inst.name}...`, true);
 
       if (ui.launchBehavior === "minimize") {
         getCurrentWindow().minimize().catch(() => {});
@@ -429,6 +496,8 @@ function App() {
     setInstance(item.name);
     setVersion(`${item.loader} ${item.version}`);
     setSelectedLoader(item.loader);
+    setRequestedLibraryNonce(0);
+    setRequestedCreateNonce(0);
     setRequestedInstanceId(item.id);
     setRequestedInstanceNonce(n => n + 1);
     setPage("Instancias");
@@ -437,12 +506,14 @@ function App() {
   const openLibraryRoot = () => {
     setInstanceBrowser(null);
     setRequestedInstanceId(null);
+    setRequestedCreateNonce(0);
     setRequestedLibraryNonce(n => n + 1);
     setPage("Instancias");
   };
 
   const openCreateInstanceFlow = () => {
     setInstanceBrowser(null);
+    setRequestedInstanceId(null);
     setRequestedLibraryNonce(n => n + 1);
     setRequestedCreateNonce(n => n + 1);
     setPage("Instancias");
@@ -600,6 +671,11 @@ function App() {
                     setQuickTip(null);
                     handleQuickInstanceClick(item);
                   }}
+                  onDoubleClick={() => {
+                    setQuickTip(null);
+                    handleQuickInstanceClick(item);
+                    void handlePlayInstance(item);
+                  }}
                 >
                   {customImg ? (
                     <img
@@ -686,6 +762,7 @@ function App() {
                   <HomePage
                     username={username}
                     instances={instances}
+                    playtimeStats={playtimeStats}
                     onNavigate={target => {
                       if (target === "Ajustes") setSettingsOpen(true);
                       else if (target === "Instancias") openLibraryRoot();

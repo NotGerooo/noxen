@@ -10,11 +10,19 @@ interface InstanceSummary {
   version: string;
   loader: string;
   icon_preset?: string;
+  play_time_secs?: number;
+  last_played_at?: number | null;
+}
+
+interface PlaytimeStats {
+  daily_secs: Record<string, number>;
+  sessions: { instance_id: string; started_at: number; duration_secs: number; date: string }[];
 }
 
 interface HomePageProps {
   username: string;
   instances: InstanceSummary[];
+  playtimeStats?: PlaytimeStats;
   onNavigate: (page: Page) => void;
   onOpenInstance: (inst: InstanceSummary) => void;
 }
@@ -63,16 +71,31 @@ function formatDownloads(num: number): string {
   return String(num);
 }
 
-function getLast7Days(): { label: string; isToday: boolean }[] {
+function formatPlaytime(secs?: number): string {
+  const total = Math.max(0, Math.floor(secs ?? 0));
+  if (total === 0) return "0m";
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours === 0) return `${mins}m`;
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}
+
+function getLast7Days(): { label: string; isToday: boolean; dateKey: string }[] {
   const names = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
-  const result: { label: string; isToday: boolean }[] = [];
+  const result: { label: string; isToday: boolean; dateKey: string }[] = [];
   const today = new Date();
   for (let i = 6; i >= 0; i--) {
     const d = new Date(today);
     d.setDate(today.getDate() - i);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
     result.push({
       label: i === 0 ? "Hoy" : names[d.getDay()],
-      isToday: i === 0
+      isToday: i === 0,
+      dateKey: `${yyyy}-${mm}-${dd}`
     });
   }
   return result;
@@ -93,6 +116,7 @@ function loadCachedModpacks(): FeaturedProject[] {
 export default function HomePage({
   username,
   instances,
+  playtimeStats,
   onNavigate,
   onOpenInstance
 }: HomePageProps) {
@@ -262,91 +286,116 @@ export default function HomePage({
         <section>
           <h2 className="sk-section-title">Tus instancias recientes</h2>
           <div className="sk-recent-list">
-            {instances.slice(0, 4).map(inst => {
-              const preset = getPresetMeta(inst.icon_preset);
-              const customImg = customIcons[inst.id];
-              return (
-                <button
-                  key={inst.id}
-                  className="sk-recent-row"
-                  onClick={() => onOpenInstance(inst)}
-                >
-                  <div
-                    className="sk-recent-icon"
-                    style={{ background: preset.bg, color: preset.fg }}
+            {[...instances]
+              .sort((a, b) => (b.last_played_at ?? 0) - (a.last_played_at ?? 0))
+              .slice(0, 4)
+              .map(inst => {
+                const preset = getPresetMeta(inst.icon_preset);
+                const customImg = customIcons[inst.id];
+                return (
+                  <button
+                    key={inst.id}
+                    className="sk-recent-row"
+                    onClick={() => onOpenInstance(inst)}
                   >
-                    {customImg ? (
-                      <img src={customImg} alt={inst.name} />
-                    ) : (
-                      <span>{preset.short}</span>
-                    )}
-                  </div>
-
-                  <div className="sk-recent-info">
-                    <div className="sk-recent-top">
-                      <strong>{inst.name}</strong>
-                      <span className={`sk-loader-badge ${inst.loader.toLowerCase()}`}>
-                        {inst.loader}
-                      </span>
+                    <div
+                      className="sk-recent-icon"
+                      style={{ background: preset.bg, color: preset.fg }}
+                    >
+                      {customImg ? (
+                        <img src={customImg} alt={inst.name} />
+                      ) : (
+                        <span>{preset.short}</span>
+                      )}
                     </div>
-                    <div className="sk-recent-meta">
-                      <span className="sk-ver-pill">{inst.version}</span>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                        <Clock size={11} /> 0m
-                      </span>
-                    </div>
-                  </div>
 
-                  <span className="sk-recent-open">
-                    Abrir <ChevronRight size={14} />
-                  </span>
-                </button>
-              );
-            })}
+                    <div className="sk-recent-info">
+                      <div className="sk-recent-top">
+                        <strong>{inst.name}</strong>
+                        <span className={`sk-loader-badge ${inst.loader.toLowerCase()}`}>
+                          {inst.loader}
+                        </span>
+                      </div>
+                      <div className="sk-recent-meta">
+                        <span className="sk-ver-pill">{inst.version}</span>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <Clock size={11} /> {formatPlaytime(inst.play_time_secs)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <span className="sk-recent-open">
+                      Abrir <ChevronRight size={14} />
+                    </span>
+                  </button>
+                );
+              })}
           </div>
         </section>
 
-        <section className="sk-playtime-wrap">
-          <h2 className="sk-section-title">Tu tiempo de juego</h2>
-          <div className="sk-playtime-card">
-            <div className="sk-playtime-total">
-              <strong>0m</strong>
-              <span>Últimos 7 días</span>
-            </div>
+        {(() => {
+          const daily = playtimeStats?.daily_secs ?? {};
+          const dayKeys = new Set(weekDays.map(d => d.dateKey));
+          const daySecs = weekDays.map(d => daily[d.dateKey] ?? 0);
+          const total7dSecs = daySecs.reduce((acc, v) => acc + v, 0);
+          const maxDaySecs = Math.max(1, ...daySecs);
+          const daysPlayed = daySecs.filter(v => v > 0).length;
+          const recentSessions = (playtimeStats?.sessions ?? []).filter(s => dayKeys.has(s.date));
+          const avgSecs = recentSessions.length > 0
+            ? Math.round(recentSessions.reduce((a, s) => a + s.duration_secs, 0) / recentSessions.length)
+            : 0;
+          const longestSecs = recentSessions.reduce((m, s) => Math.max(m, s.duration_secs), 0);
+          return (
+            <section className="sk-playtime-wrap">
+              <h2 className="sk-section-title">Tu tiempo de juego</h2>
+              <div className="sk-playtime-card">
+                <div className="sk-playtime-total">
+                  <strong>{formatPlaytime(total7dSecs)}</strong>
+                  <span>Últimos 7 días</span>
+                </div>
 
-            <div className="sk-playtime-chart">
-              <div className="sk-playtime-empty-pill">Aún sin tiempo de juego</div>
-              <div className="sk-chart-bars">
-                {weekDays.map(day => (
-                  <div
-                    key={day.label}
-                    className={`sk-chart-col ${day.isToday ? "today" : ""}`}
-                  >
-                    <div className="sk-chart-bar-track">
-                      <div className="sk-chart-bar" style={{ height: "4px" }} />
-                    </div>
-                    <span>{day.label}</span>
+                <div className="sk-playtime-chart">
+                  {total7dSecs === 0 && (
+                    <div className="sk-playtime-empty-pill">Aún sin tiempo de juego</div>
+                  )}
+                  <div className="sk-chart-bars">
+                    {weekDays.map((day, idx) => {
+                      const secs = daySecs[idx];
+                      const barH = secs > 0 ? `${Math.max(12, Math.round((secs / maxDaySecs) * 100))}%` : "4px";
+                      return (
+                        <div
+                          key={day.dateKey}
+                          className={`sk-chart-col ${day.isToday ? "today" : ""}`}
+                          title={`${day.label}: ${formatPlaytime(secs)}`}
+                        >
+                          <div className="sk-chart-bar-track">
+                            <div className="sk-chart-bar" style={{ height: barH }} />
+                          </div>
+                          <span>{day.label}</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
 
-            <div className="sk-playtime-stats">
-              <div className="sk-playtime-stat">
-                <strong>0m</strong>
-                <span>Sesión promedio</span>
+                <div className="sk-playtime-stats">
+                  <div className="sk-playtime-stat">
+                    <strong>{formatPlaytime(avgSecs)}</strong>
+                    <span>Sesión promedio</span>
+                  </div>
+                  <div className="sk-playtime-stat">
+                    <strong>{formatPlaytime(longestSecs)}</strong>
+                    <span>Sesión más larga</span>
+                  </div>
+                  <div className="sk-playtime-stat">
+                    <strong>{daysPlayed} de 7</strong>
+                    <span>Días jugados</span>
+                  </div>
+                </div>
               </div>
-              <div className="sk-playtime-stat">
-                <strong>0m</strong>
-                <span>Sesión más larga</span>
-              </div>
-              <div className="sk-playtime-stat">
-                <strong>0 de 7</strong>
-                <span>Días jugados</span>
-              </div>
-            </div>
-          </div>
-        </section>
+            </section>
+          );
+        })()}
       </div>
     </div>
   );

@@ -145,6 +145,30 @@ type Props = {
   ) => void;
 };
 
+function formatPlaytime(secs?: number): string {
+  const total = Math.max(0, Math.floor(secs ?? 0));
+  if (total === 0) return "0m";
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours === 0) return `${mins}m`;
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}
+
+function formatLastPlayed(ts?: number | null): string {
+  if (!ts) return "Nunca";
+  const d = new Date(ts * 1000);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDay) / 86400000);
+  if (diffDays <= 0) return "Hoy";
+  if (diffDays === 1) return "Ayer";
+  if (diffDays < 7) return `Hace ${diffDays}d`;
+  return d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
+}
+
 type ViewMode = "grid" | "list";
 type SortMode = "lastPlayed" | "name" | "version";
 type InstanceTabId = "Contenido" | "Mundos" | "Galería" | "Archivos" | "Consola";
@@ -478,11 +502,11 @@ export default function InstancesPage({
   }, [requestedInstanceId, requestedInstanceNonce]);
 
   useEffect(() => {
-    if (requestedLibraryNonce) {
+    if (requestedLibraryNonce && !requestedInstanceId) {
       setActiveInstanceId(null);
       setBrowsingStore(false);
     }
-  }, [requestedLibraryNonce]);
+  }, [requestedLibraryNonce, requestedInstanceId]);
 
   useEffect(() => {
     if (requestedCreateNonce) {
@@ -531,7 +555,11 @@ export default function InstancesPage({
     void refreshLibraryFromDisk(true);
     const onFocus = () => { void refreshLibraryFromDisk(true); };
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    window.addEventListener("noxen-playtime-updated", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("noxen-playtime-updated", onFocus);
+    };
   }, []);
 
   useEffect(() => {
@@ -1776,7 +1804,8 @@ export default function InstancesPage({
 
     const activeModpackMeta = modpackMetaMap[activeInstance.id];
     const isModpackInst = isManagedModpackInstance(activeInstance, modpackMetaMap);
-    const isBusy = launchingId === activeInstance.id;
+    const activeLaunch = launchStatus?.instanceId === activeInstance.id ? launchStatus : null;
+    const isBusy = launchingId === activeInstance.id || (!!activeLaunch && activeLaunch.phase !== "error");
     const presetMeta = getPresetMeta(activeInstance.icon_preset);
     const customImg = customIcons[activeInstance.id];
 
@@ -1868,7 +1897,7 @@ export default function InstancesPage({
               }}
             >
               <Play size={16} fill="currentColor" />
-              <span>{isBusy ? "Iniciando..." : "Jugar"}</span>
+              <span>{activeLaunch?.phase === "running" ? "En ejecución" : isBusy ? "Iniciando..." : "Jugar"}</span>
             </button>
           </div>
 
@@ -1876,7 +1905,7 @@ export default function InstancesPage({
             <div className="sk-inst-stat-cell">
               <span>Status</span>
               {(() => {
-                const st = launchStatus?.instanceId === activeInstance.id ? launchStatus : null;
+                const st = activeLaunch;
                 if (st) {
                   return (
                     <strong className={`sk-status-val ${st.phase}`}>
@@ -1889,7 +1918,7 @@ export default function InstancesPage({
                   return (
                     <strong className="sk-status-val launching">
                       <i className="sk-status-dot" aria-hidden="true" />
-                      Procesando...
+                      Iniciando...
                     </strong>
                   );
                 }
@@ -1898,11 +1927,11 @@ export default function InstancesPage({
             </div>
             <div className="sk-inst-stat-cell">
               <span>Última vez jugado</span>
-              <strong>Hoy</strong>
+              <strong>{formatLastPlayed(activeInstance.last_played_at)}</strong>
             </div>
             <div className="sk-inst-stat-cell">
               <span>Tiempo de juego</span>
-              <strong>0m</strong>
+              <strong>{formatPlaytime(activeInstance.play_time_secs)}</strong>
             </div>
             <button
               type="button"
@@ -2966,14 +2995,14 @@ export default function InstancesPage({
                 <div className="sk-lib-card-top">
                   {renderInstanceAvatar(inst, "sk-lib-icon-box")}
                   <span className="sk-lib-date">
-                    <Calendar size={12} /> {isSelected ? "Hoy" : "Nunca"}
+                    <Calendar size={12} /> {formatLastPlayed(inst.last_played_at)}
                   </span>
                 </div>
 
                 <div className="sk-lib-card-mid">
                   <h3>{inst.name}</h3>
                   <span className="sk-lib-playtime">
-                    <Clock size={12} /> 0m
+                    <Clock size={12} /> {formatPlaytime(inst.play_time_secs)}
                   </span>
                 </div>
 
@@ -2996,7 +3025,7 @@ export default function InstancesPage({
                   }}
                 >
                   <Play size={14} fill="currentColor" />
-                  <span>{launchingId === inst.id ? "Iniciando..." : "Jugar ahora"}</span>
+                  <span>{launchStatus?.instanceId === inst.id && launchStatus.phase === "running" ? "En ejecución" : launchingId === inst.id || (launchStatus?.instanceId === inst.id && (launchStatus.phase === "launching" || launchStatus.phase === "installing")) ? "Iniciando..." : "Jugar ahora"}</span>
                 </button>
                 <button
                   type="button"

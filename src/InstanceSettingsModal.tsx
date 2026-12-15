@@ -41,6 +41,8 @@ export interface InstanceItem {
   fullscreen?: boolean | null;
   pre_launch_hook?: string | null;
   post_exit_hook?: string | null;
+  play_time_secs?: number;
+  last_played_at?: number | null;
 }
 
 export interface MinecraftVersion {

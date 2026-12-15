@@ -734,6 +734,7 @@
   height: 40px;
   padding: 0 14px;
   border: 0;
+  border-radius: 8px 8px 0 0;
   background: transparent;
   color: var(--nx-text-muted);
   font-size: 13px;
@@ -741,14 +742,18 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
 .sk-inst-tab:hover {
   color: var(--nx-text);
+  background: rgba(255, 255, 255, 0.035);
 }
 
 .sk-inst-tab.active {
   color: var(--nx-accent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .sk-inst-tab.active::after {
@@ -760,6 +765,7 @@
   height: 2px;
   border-radius: 99px;
   background: var(--nx-accent);
+  box-shadow: 0 0 10px var(--nx-accent-glow, rgba(var(--nx-accent-rgb), 0.55));
 }
 
 .sk-content-bar {
