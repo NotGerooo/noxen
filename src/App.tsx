@@ -657,6 +657,31 @@ function App() {
   }, [splashVisible, instances]);
 
   const showRightRail = layoutMode === "modern" && !instanceBrowser && (page === "Home" || page === "Instancias");
+  const [reportingDiag, setReportingDiag] = useState(false);
+
+  const handleReportProblem = async () => {
+    if (reportingDiag) return;
+    setReportingDiag(true);
+    try {
+      const activeInst = instances.find(i => i.name === instance) ?? instances[0] ?? null;
+      const report = await invoke<string>("collect_diagnostic_report", { instanceId: activeInst?.id ?? null });
+      let copied = false;
+      try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(report); copied = true; } } catch {}
+      if (!copied) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = report; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select(); copied = document.execCommand("copy"); document.body.removeChild(ta);
+        } catch {}
+      }
+      if (!copied) await invoke("copy_text_to_clipboard", { text: report });
+      showToast("Diagnóstico técnico copiado al portapapeles", true);
+    } catch (err) {
+      showToast(`No se pudo generar el diagnóstico: ${String(err)}`, true);
+    } finally {
+      setReportingDiag(false);
+    }
+  };
 
   return (
     <div className={`sk-app ${splashVisible ? (splashExiting ? "boot-entering" : "boot-hidden") : ""}`}>
@@ -677,8 +702,9 @@ function App() {
         <div className="sk-header-right">
           <button
             className="sk-header-btn"
-            onClick={() => showToast("Diagnóstico rápido: launcher operativo", true)}
-            title="Reportar problema"
+            disabled={reportingDiag}
+            onClick={() => void handleReportProblem()}
+            title="Reportar problema (copiar diagnóstico al portapapeles)"
           >
             <Bug size={14} />
           </button>

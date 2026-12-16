@@ -1,4 +1,11 @@
 :root {
+  --nx-font-sans: "DM Sans", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --nx-font-display: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--nx-font-sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-weight: 400;
   --nx-bg: #05060a;
   --nx-surface: #0a0b11;
   --nx-panel: #0f1018;
@@ -22,12 +29,11 @@ html {
   background: var(--nx-bg);
 }
 
-body {
-  background: var(--nx-bg);
-  color: var(--nx-text);
-  overflow: hidden;
-  user-select: none;
-}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--nx-bg); color: var(--nx-text); overflow: hidden; user-select: none; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid rgba(167, 139, 250, 0.7); outline-offset: 2px; }
+h1, h2, h3, p { margin-top: 0; }
 
 input, textarea, code, pre {
   user-select: text;
@@ -1480,3 +1486,93 @@ html[data-sk-theme="light"] .sk-toast { background: #ffffff; color: #11131a; bor
 html[data-sk-theme="light"] .sk-toast-left { color: #059669; }
 html[data-sk-theme="light"] .nx-rot-dot { background: rgba(15, 23, 42, 0.18); }
 html[data-sk-theme="light"] .nx-rot-dot:hover { background: rgba(15, 23, 42, 0.42); }
+
+/* === REGLAS ACTIVAS MIGRADAS DESDE APP.CSS === */
+.install-progress {
+  max-width: 360px;
+  margin: 0;
+  color: #bbb;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.mods-empty, .mods-loading { min-height:230px; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; color:#777; }
+.mods-empty h3 { margin:0 0 7px; color:#ddd; font-size:14px; }
+.mods-empty p, .mods-loading span { font-size:11px; }
+.mods-spinner { animation:mods-spin 1s linear infinite; }
+@keyframes mods-spin { to { transform:rotate(360deg); } }
+.mods-version-status-chip.warning {
+  border-color:#66513a;
+  background:#352a20;
+  color:#e2b987;
+}
+.nx-instances {
+  width: 100%;
+  max-width: none;
+  padding-bottom: 35px;
+}
+.nx-instance-collection.grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+}
+.nx-inline-error {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #593a3a;
+  border-radius: 6px;
+  color: #e4a5a5;
+  background: #211414;
+  font-size: 10px;
+}
+.nx-empty-library {
+  display: flex;
+  min-height: 285px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 30px;
+  border: 1px dashed #343434;
+  border-radius: 9px;
+  text-align: center;
+  background: #0d0d0d;
+}
+.nx-loading-mark {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 17px;
+  place-items: center;
+  border: 1px solid #363636;
+  border-radius: 12px;
+  color: #aaa;
+  background: #1a1a1a;
+}
+.nx-empty-library h3 {
+  margin: 0;
+  color: #e1e1e1;
+  font-size: 14px;
+}
+.nx-empty-library p {
+  max-width: 330px;
+  margin: 8px 0 17px;
+  color: #777;
+  font-size: 10px;
+  line-height: 1.6;
+}
+@keyframes nx-modal-in {
+  from { opacity: 0; transform: translateY(8px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.nx-instances-loading {
+  display: flex;
+  min-height: 280px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 11px;
+}
+.nx-toggle-pill.off { background: rgba(255,255,255,0.14); color: #fff; }
+.nx-toggle-pill.off {
+  background: #242830;
+  border-color: #363c48;
+  color: #9aa2b1;
+}

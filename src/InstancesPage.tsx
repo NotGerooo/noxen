@@ -1,15 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowUpCircle,
-  ArrowUpDown,
   Box,
   Boxes,
-  Calendar,
   CheckSquare,
-  Clock,
   Copy,
   Download,
   Edit3,
@@ -26,8 +23,6 @@ import {
   Image,
   Keyboard,
   Layers,
-  LayoutGrid,
-  List,
   LoaderCircle,
   MoreVertical,
   Package,
@@ -71,51 +66,7 @@ import {
   saveModpackMetaMap
 } from "./modpackMetaStore";
 import { loadUiSettings } from "./settingsStore";
-import { bootCache } from "./preloadCache";
-
-type ModpackUpdateInfo = {
-  source: "modrinth" | "curseforge";
-  projectId: string;
-  versionId: string;
-  versionNumber: string;
-  mcVersion: string;
-  loaders: string[];
-  datePublished: string;
-};
-
-type ModVersion = {
-  id: string;
-  version_number: string;
-  version_type: string;
-  game_versions: string[];
-  loaders: string[];
-  date_published: string;
-  primary_filename?: string | null;
-  source?: "modrinth" | "curseforge";
-};
-
-type SearchResultLite = {
-  hits: { project_id: string; slug: string; title: string }[];
-};
-
-type AvailableUpdate = {
-  projectId: string;
-  versionId: string;
-  versionNumber: string;
-  fileName: string;
-  sha1: string;
-  source: "modrinth" | "curseforge";
-  datePublished?: string;
-  gameVersions?: string[];
-  loaders?: string[];
-};
-
-type DiskModInfo = {
-  file_name: string;
-  content_type: "mod" | "resourcepack" | "datapack" | "shader";
-  enabled: boolean;
-  sha1?: string | null;
-};
+import { bootCache } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, normalizeModFileKey, saveModFoldersMap } from "./modFoldersTypes";
 
 export type InstanceLaunchStatus = {
   instanceId: string;
@@ -141,84 +92,6 @@ type Props = {
     installedItems: InstalledContentItem[]
   ) => void;
 };
-
-type ModFolderCategory = "performance" | "libraries" | "visuals" | "gameplay" | "utilities" | "custom";
-
-type ModFolderItem = {
-  id: string;
-  name: string;
-  category: ModFolderCategory;
-  description: string;
-  collapsed: boolean;
-  itemKeys: string[];
-};
-
-const MOD_FOLDERS_STORAGE_KEY = "noxen_mod_folders_v1";
-
-const FOLDER_CATEGORIES: { id: ModFolderCategory; label: string; color: string; bg: string; desc: string }[] = [
-  { id: "performance", label: "Rendimiento", color: "#10b981", bg: "rgba(16, 185, 129, 0.16)", desc: "FPS, memoria y optimizacion" },
-  { id: "libraries", label: "Librerias", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.16)", desc: "APIs y dependencias base" },
-  { id: "visuals", label: "Visuales", color: "#06b6d4", bg: "rgba(6, 182, 212, 0.16)", desc: "Shaders, luces y texturas" },
-  { id: "gameplay", label: "Gameplay", color: "#8b5cf6", bg: "rgba(139, 92, 246, 0.16)", desc: "Contenido, mobs y mecanicas" },
-  { id: "utilities", label: "Utilidades", color: "#3b82f6", bg: "rgba(59, 130, 246, 0.16)", desc: "HUD, mapas, menus y QOL" },
-  { id: "custom", label: "Personalizada", color: "#ec4899", bg: "rgba(236, 72, 153, 0.16)", desc: "Grupo personalizado" }
-];
-
-function normalizeModFileKey(fileName: string): string {
-  return fileName.replace(/\.disabled$/i, "").toLowerCase();
-}
-
-function loadModFoldersMap(): Record<string, ModFolderItem[]> {
-  try {
-    const raw = localStorage.getItem(MOD_FOLDERS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveModFoldersMap(map: Record<string, ModFolderItem[]>) {
-  try {
-    const json = JSON.stringify(map);
-    localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, json);
-    void invoke("save_mod_folders", { dataJson: json }).catch(() => {});
-  } catch {}
-}
-
-function detectAutoModCategory(item: InstalledContentItem): ModFolderCategory {
-  const text = `${item.name} ${item.slug ?? ""} ${item.description ?? ""}`.toLowerCase();
-  if (/(api|lib|cloth|collective|architectury|geckolib|yacl|curios|patchouli|kotlin|placeholder|config|core)/.test(text)) return "libraries";
-  if (/(sodium|lithium|ferrite|culling|clumps|immediately|modernfix|entity|fps|optimi|memory|boost|smooth|krypton|starlight)/.test(text)) return "performance";
-  if (/(iris|oculus|shader|lambdynamic|continuity|visual|texture|sound|physics|particle|animation)/.test(text)) return "visuals";
-  if (/(jei|rei|emi|jade|appleskin|modmenu|mod menu|xaero|minimap|journeymap|mouse tweaks|hud|inventory|zoom)/.test(text)) return "utilities";
-  return "gameplay";
-}
-
-function formatPlaytime(secs?: number): string {
-  const total = Math.max(0, Math.floor(secs ?? 0));
-  if (total === 0) return "0m";
-  if (total < 60) return `${total}s`;
-  const mins = Math.floor(total / 60);
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hours === 0) return `${mins}m`;
-  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
-}
-
-function formatLastPlayed(ts?: number | null): string {
-  if (!ts) return "Nunca";
-  const d = new Date(ts * 1000);
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((startOfToday - startOfDay) / 86400000);
-  if (diffDays <= 0) return "Hoy";
-  if (diffDays === 1) return "Ayer";
-  if (diffDays < 7) return `Hace ${diffDays}d`;
-  return d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
-}
 
 type ViewMode = "grid" | "list";
 type SortMode = "lastPlayed" | "name" | "version";
@@ -456,7 +329,7 @@ export default function InstancesPage({
   const [folderCategoryDraft, setFolderCategoryDraft] = useState<ModFolderCategory>("performance");
   const [folderDescDraft, setFolderDescDraft] = useState("");
   const [folderTargetKeys, setFolderTargetKeys] = useState<string[]>([]);
-  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<ModFolderItem | null>(null);
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<ModFolderItem | null>(null);   const [bulkToggling, setBulkToggling] = useState(false);
 
   const [versionModalItem, setVersionModalItem] = useState<InstalledContentItem | null>(null);
   const [itemVersions, setItemVersions] = useState<ModVersion[]>([]);
@@ -1152,6 +1025,7 @@ export default function InstancesPage({
 
       const merged: InstalledContentItem[] = [];
       const usedIds = new Set<string>();
+      const renamedKeys: { type: InstalledContentItem["type"]; oldFile: string; newFile: string }[] = [];
 
       diskMods.forEach(dm => {
         const base = dm.file_name.replace(/\.disabled$/i, "").toLowerCase();
@@ -1165,15 +1039,14 @@ export default function InstancesPage({
             }
           }
         }
-
         if (existing) {
           usedIds.add(existing.id);
+          if (normalizeModFileKey(existing.fileName) !== normalizeModFileKey(dm.file_name)) {
+            renamedKeys.push({ type: dm.content_type, oldFile: existing.fileName, newFile: dm.file_name });
+          }
           const shaChanged = !!dm.sha1 && !!existing.sha1 && dm.sha1 !== existing.sha1;
           merged.push({
-            ...existing,
-            fileName: dm.file_name,
-            enabled: dm.enabled,
-            sha1: dm.sha1 || existing.sha1,
+            ...existing, fileName: dm.file_name, enabled: dm.enabled, sha1: dm.sha1 || existing.sha1,
             versionId: shaChanged ? undefined : existing.versionId,
             gameVersions: shaChanged ? undefined : existing.gameVersions,
             loaders: shaChanged ? undefined : existing.loaders,
@@ -1181,19 +1054,17 @@ export default function InstancesPage({
           });
         } else {
           const cleanName = base.replace(/\.(jar|zip)$/i, "");
-          merged.push({
-            id: `${instId}-${base}`,
-            name: cleanName,
-            author: "Local",
-            versionLabel: "Local",
-            fileName: dm.file_name,
-            enabled: dm.enabled,
-            type: dm.content_type,
-            iconUrl: null,
-            sha1: dm.sha1
-          });
+          merged.push({ id: `${instId}-${base}`, name: cleanName, author: "Local", versionLabel: "Local", fileName: dm.file_name, enabled: dm.enabled, type: dm.content_type, iconUrl: null, sha1: dm.sha1 });
         }
       });
+      const prevOrder = new Map<string, number>();
+      current.forEach((it, idx) => prevOrder.set(it.id, idx));
+      merged.sort((a, b) => {
+        const ia = prevOrder.get(a.id); const ib = prevOrder.get(b.id);
+        if (ia !== undefined && ib !== undefined) return ia - ib;
+        if (ia !== undefined) return -1; if (ib !== undefined) return 1; return 0;
+      });
+      renamedKeys.forEach(r => replaceModKeyInFolders(instId, r.type, r.oldFile, r.newFile));
 
       let updatedSnapshot = diskMods.length > 0 ? merged : current;
       if (diskMods.length > 0) {
@@ -1328,6 +1199,7 @@ export default function InstancesPage({
             : it
         )
       }));
+      replaceModKeyInFolders(activeInstance.id, item.type, item.fileName, update.fileName);
       setUpdatesMap(prev => { const n = { ...prev }; delete n[item.id]; return n; });
       if (resyncAfter) {
         void syncAndEnrichMods(activeInstance.id, false);
@@ -1859,6 +1731,7 @@ export default function InstancesPage({
             : it
         )
       }));
+      replaceModKeyInFolders(activeInstance.id, versionModalItem.type, versionModalItem.fileName, newFname);
       setUpdatesMap(prev => { const n = { ...prev }; delete n[versionModalItem.id]; return n; });
       void syncAndEnrichMods(activeInstance.id, false);
       onToast?.(`${versionModalItem.name} cambiado a ${targetVer.version_number} (archivo anterior eliminado)`);
@@ -2103,6 +1976,179 @@ export default function InstancesPage({
     });
     onToast?.("Elementos organizados automaticamente en carpetas");
   };
+
+  const replaceModKeyInFolders = (instId: string, contentType: InstalledContentItem["type"], oldFileName: string, newFileName: string) => {
+    const oldKey = normalizeModFileKey(oldFileName);
+    const newKey = normalizeModFileKey(newFileName);
+    if (!oldKey || !newKey || oldKey === newKey) return;
+    const scopeKey = `${instId}::${contentType}`;
+    setModFoldersMap(prev => {
+      const list = prev[scopeKey];
+      if (!list || list.length === 0) return prev;
+      let changed = false;
+      const nextList = list.map(folder => {
+        if (!folder.itemKeys.includes(oldKey)) return folder;
+        changed = true;
+        const replaced: string[] = [];
+        folder.itemKeys.forEach(k => {
+          const target = k === oldKey ? newKey : k;
+          if (!replaced.includes(target)) replaced.push(target);
+        });
+        return { ...folder, itemKeys: replaced };
+      });
+      if (!changed) return prev;
+      const nextMap = { ...prev, [scopeKey]: nextList };
+      saveModFoldersMap(nextMap);
+      return nextMap;
+    });
+  };
+
+  const bulkToggleSelected = async (targetEnabled: boolean) => {
+    if (!activeInstance || bulkToggling) return;
+    const allInstItems = installedByInstance[activeInstance.id] ?? [];
+    const targets = allInstItems.filter(it => selectedItemIds.includes(it.id) && it.enabled !== targetEnabled);
+    if (targets.length === 0) {
+      onToast?.(targetEnabled ? "Los elementos seleccionados ya estan activados" : "Los elementos seleccionados ya estan desactivados");
+      return;
+    }
+    setBulkToggling(true);
+    try {
+      const updatedFiles = new Map<string, string>();
+      for (const it of targets) {
+        let updatedFile = it.fileName;
+        try {
+          updatedFile = await invoke<string>("toggle_instance_mod_file", {
+            instanceId: activeInstance.id, contentType: it.type, fileName: it.fileName, enable: targetEnabled
+          });
+        } catch {}
+        updatedFiles.set(it.id, updatedFile);
+      }
+      setInstalledByInstance(prev => ({
+        ...prev,
+        [activeInstance.id]: (prev[activeInstance.id] ?? []).map(it => {
+          const nf = updatedFiles.get(it.id);
+          return nf !== undefined ? { ...it, enabled: targetEnabled, fileName: nf } : it;
+        })
+      }));
+      onToast?.(`${updatedFiles.size} elemento(s) ${targetEnabled ? "activados" : "desactivados"}`);
+    } finally {
+      setBulkToggling(false);
+    }
+  };
+
+  const handleOpenModExternalPage = async (item: InstalledContentItem) => {
+    const kind = item.type;
+    const itemSource = getItemSource(item);
+    let url = "";
+    if (itemSource === "curseforge") {
+      const cfCat = kind === "resourcepack" ? "texture-packs" : kind === "shader" ? "shaders" : kind === "datapack" ? "data-packs" : "mc-mods";
+      const cfId = item.curseforgeId ? String(item.curseforgeId) : (item.projectId && /^\d+$/.test(item.projectId) ? item.projectId : "");
+      if (item.slug && !/\s/.test(item.slug)) url = `https://www.curseforge.com/minecraft/${cfCat}/${encodeURIComponent(item.slug)}`;
+      else if (cfId) url = `https://www.curseforge.com/projects/${cfId}`;
+      else url = `https://www.curseforge.com/minecraft/search?class=${cfCat}&search=${encodeURIComponent(item.name)}`;
+    } else {
+      const mrCat = kind === "resourcepack" ? "resourcepack" : kind === "shader" ? "shader" : kind === "datapack" ? "datapack" : "mod";
+      const mrId = (item.slug && !/\s/.test(item.slug)) ? item.slug : (item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : "");
+      if (mrId) {
+        url = `https://modrinth.com/${mrCat}/${encodeURIComponent(mrId)}`;
+      } else {
+        if (item.sha1) {
+          const ctrl = new AbortController();
+          const timer = window.setTimeout(() => ctrl.abort(), 3500);
+          try {
+            const hr = await fetch(`https://api.modrinth.com/v2/version_file/${encodeURIComponent(item.sha1)}?algorithm=sha1`, { signal: ctrl.signal });
+            if (hr.ok) {
+              const vd = (await hr.json()) as { project_id?: string };
+              if (vd?.project_id) {
+                url = `https://modrinth.com/${mrCat}/${encodeURIComponent(vd.project_id)}`;
+                if (activeInstanceId) {
+                  setInstalledByInstance(prev => ({
+                    ...prev,
+                    [activeInstanceId]: (prev[activeInstanceId] ?? []).map(it => it.id === item.id ? { ...it, projectId: it.projectId || vd.project_id, source: it.source || "modrinth" } : it)
+                  }));
+                }
+              }
+            }
+          } catch {} finally { window.clearTimeout(timer); }
+        }
+        if (!url) {
+          const sCtrl = new AbortController();
+          const sTimer = window.setTimeout(() => sCtrl.abort(), 3500);
+          try {
+            const res = await fetch(`https://api.modrinth.com/v2/search?query=${encodeURIComponent(item.name)}&limit=1`, { signal: sCtrl.signal });
+            if (res.ok) {
+              const data = await res.json();
+              const hit = Array.isArray(data?.hits) ? data.hits[0] : null;
+              const found = hit?.slug || hit?.project_id;
+              if (found) url = `https://modrinth.com/${mrCat}/${encodeURIComponent(found)}`;
+            }
+          } catch {} finally { window.clearTimeout(sTimer); }
+        }
+        if (!url) url = `https://modrinth.com/${mrCat}s?q=${encodeURIComponent(item.name)}`;
+      }
+    }
+    void invoke("open_external_url", { url }).catch(() => onToast?.("No se pudo abrir la pagina del mod"));
+  };
+
+  const handleDropModToFolder = (itemKey: string, _sourceFolderId: string | null, targetFolderId: string, targetItemKey?: string, insertAfter = false) => {
+    if (!itemKey || !targetFolderId) return;
+    updateFoldersForCurrentScope(list => list.map(folder => {
+      if (folder.id === targetFolderId) {
+        const keys = folder.itemKeys.filter(k => k !== itemKey);
+        if (targetItemKey && targetItemKey !== itemKey) {
+          const tIdx = keys.indexOf(targetItemKey);
+          if (tIdx >= 0) keys.splice(insertAfter ? tIdx + 1 : tIdx, 0, itemKey); else keys.push(itemKey);
+        } else { keys.push(itemKey); }
+        return { ...folder, collapsed: false, itemKeys: keys };
+      }
+      return { ...folder, itemKeys: folder.itemKeys.filter(k => k !== itemKey) };
+    }).filter(folder => folder.itemKeys.length > 0));
+  };
+
+  const handleReorderLooseMod = (itemKey: string, targetItemKey: string, insertAfter: boolean) => {
+    if (!activeInstance || !itemKey || !targetItemKey || itemKey === targetItemKey) return;
+    setInstalledByInstance(prev => {
+      const list = [...(prev[activeInstance.id] ?? [])];
+      const fromIdx = list.findIndex(it => it.type === contentTypeFilter && normalizeModFileKey(it.fileName) === itemKey);
+      if (fromIdx < 0) return prev;
+      const [moved] = list.splice(fromIdx, 1);
+      const toIdx = list.findIndex(it => it.type === contentTypeFilter && normalizeModFileKey(it.fileName) === targetItemKey);
+      if (toIdx < 0) { list.splice(fromIdx, 0, moved); return prev; }
+      list.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
+      return { ...prev, [activeInstance.id]: list };
+    });
+  };
+
+  const handleDropModToLoose = (itemKey: string, sourceFolderId: string, targetLooseKey?: string, insertAfter = false) => {
+    if (!itemKey || !sourceFolderId) return;
+    updateFoldersForCurrentScope(list => list.map(f => f.id === sourceFolderId ? { ...f, itemKeys: f.itemKeys.filter(k => k !== itemKey) } : f).filter(f => f.itemKeys.length > 0));
+    if (targetLooseKey) handleReorderLooseMod(itemKey, targetLooseKey, insertAfter);
+  };
+
+  const handleReorderFolder = (draggedFolderId: string, targetFolderId: string, insertAfter: boolean) => {
+    if (!draggedFolderId || !targetFolderId || draggedFolderId === targetFolderId) return;
+    updateFoldersForCurrentScope(list => {
+      const fromIdx = list.findIndex(f => f.id === draggedFolderId);
+      if (fromIdx < 0) return list;
+      const copy = [...list];
+      const [moved] = copy.splice(fromIdx, 1);
+      const toIdx = copy.findIndex(f => f.id === targetFolderId);
+      if (toIdx < 0) return list;
+      copy.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const itemRowHandlersRef = useRef({ applyUpdate: applySingleUpdate, openVersion: openChangeModVersion, openExternal: handleOpenModExternalPage, toggleEnabled: toggleInstalledItem, removeItem: removeInstalledItem, moveInFolder: moveItemInFolder, removeFromFolder: removeItemFromFolder });
+  itemRowHandlersRef.current = { applyUpdate: applySingleUpdate, openVersion: openChangeModVersion, openExternal: handleOpenModExternalPage, toggleEnabled: toggleInstalledItem, removeItem: removeInstalledItem, moveInFolder: moveItemInFolder, removeFromFolder: removeItemFromFolder };
+  const stableToggleSelect = useCallback((itemId: string) => { setSelectedItemIds(old => old.includes(itemId) ? old.filter(x => x !== itemId) : [...old, itemId]); }, []);
+  const stableApplyUpdate = useCallback((item: InstalledContentItem, upd: AvailableUpdate) => { void itemRowHandlersRef.current.applyUpdate(item, upd); }, []);
+  const stableOpenVersion = useCallback((item: InstalledContentItem) => { void itemRowHandlersRef.current.openVersion(item); }, []);
+  const stableOpenExternal = useCallback((item: InstalledContentItem) => { void itemRowHandlersRef.current.openExternal(item); }, []);
+  const stableToggleEnabled = useCallback((item: InstalledContentItem) => { void itemRowHandlersRef.current.toggleEnabled(item); }, []);
+  const stableRemoveItem = useCallback((item: InstalledContentItem) => { void itemRowHandlersRef.current.removeItem(item); }, []);
+  const stableMoveInFolder = useCallback((folderId: string, itemKey: string, dir: -1 | 1) => { itemRowHandlersRef.current.moveInFolder(folderId, itemKey, dir); }, []);
+  const stableRemoveFromFolder = useCallback((folderId: string, itemKey: string) => { itemRowHandlersRef.current.removeFromFolder(folderId, itemKey); }, []);
 
   const reorderTab = (fromTab: InstanceTabId, toTab: InstanceTabId) => {
     if (fromTab === toTab) return;
@@ -2808,6 +2854,8 @@ export default function InstancesPage({
                   </span>
                 </div>
                 <div className="sk-bulk-actions">
+                  <button type="button" className="sk-bulk-btn" disabled={selectedItemIds.length === 0 || bulkToggling} onClick={() => void bulkToggleSelected(true)} title="Activar los elementos seleccionados"><Eye size={13} /> Activar</button>
+                  <button type="button" className="sk-bulk-btn" disabled={selectedItemIds.length === 0 || bulkToggling} onClick={() => void bulkToggleSelected(false)} title="Desactivar los elementos seleccionados"><EyeOff size={13} /> Desactivar</button>
                   <button
                     type="button"
                     className="sk-bulk-btn accent"
@@ -2862,68 +2910,7 @@ export default function InstancesPage({
               </div>
             )}
 
-            {folderModalOpen && (
-              <div className="sk-modal-backdrop" onClick={() => setFolderModalOpen(false)}>
-                <div className="sk-new-inst-modal" onClick={e => e.stopPropagation()}>
-                  <div className="sk-new-inst-head">
-                    <h2>{editingFolderId ? "Editar carpeta de mods" : "Nueva carpeta de mods"}</h2>
-                    <button type="button" className="sk-modal-close" onClick={() => setFolderModalOpen(false)}>
-                      <X size={16} />
-                    </button>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      <label style={{ fontSize: 12, fontWeight: 600, color: "var(--nx-text-muted)" }}>Nombre de la carpeta</label>
-                      <input
-                        className="sk-input"
-                        autoFocus
-                        placeholder="Ej. Rendimiento base, Librerias..."
-                        value={folderNameDraft}
-                        onChange={e => setFolderNameDraft(e.target.value)}
-                        onKeyDown={e => { if (e.key === "Enter") saveFolderModal(); }}
-                      />
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      <label style={{ fontSize: 12, fontWeight: 600, color: "var(--nx-text-muted)" }}>Tipo / Proposito</label>
-                      <div className="sk-folder-cat-grid">
-                        {FOLDER_CATEGORIES.map(cat => (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            className={`sk-folder-cat-chip ${folderCategoryDraft === cat.id ? "active" : ""}`}
-                            onClick={() => {
-                              setFolderCategoryDraft(cat.id);
-                              if (!folderDescDraft.trim()) setFolderDescDraft(cat.desc);
-                            }}
-                          >
-                            <span className="sk-folder-cat-dot" style={{ background: cat.color }} />
-                            <span>{cat.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      <label style={{ fontSize: 12, fontWeight: 600, color: "var(--nx-text-muted)" }}>Que contiene / descripcion (opcional)</label>
-                      <input
-                        className="sk-input"
-                        placeholder="Ej. Mods de FPS, dependencias de Fabric..."
-                        value={folderDescDraft}
-                        onChange={e => setFolderDescDraft(e.target.value)}
-                        onKeyDown={e => { if (e.key === "Enter") saveFolderModal(); }}
-                      />
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                    <button type="button" className="sk-btn-secondary" onClick={() => setFolderModalOpen(false)}>Cancelar</button>
-                    <button type="button" className="sk-add-btn" onClick={saveFolderModal}>
-                      {editingFolderId ? "Guardar cambios" : `Crear carpeta (${folderTargetKeys.length})`}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {confirmDeleteFolder && (
+            <ModFolderModal               open={folderModalOpen}               editingFolderId={editingFolderId}               folderNameDraft={folderNameDraft}               folderCategoryDraft={folderCategoryDraft}               folderDescDraft={folderDescDraft}               targetCount={folderTargetKeys.length}               onChangeName={setFolderNameDraft}               onChangeCategory={(cat, defDesc) => { setFolderCategoryDraft(cat); if (!folderDescDraft.trim()) setFolderDescDraft(defDesc); }}               onChangeDesc={setFolderDescDraft}               onSave={saveFolderModal}               onClose={() => setFolderModalOpen(false)}             />             {confirmDeleteFolder && (
               <div className="sk-modal-backdrop" onClick={() => setConfirmDeleteFolder(null)}>
                 <div className="sk-new-inst-modal" style={{ width: "min(440px, 100%)" }} onClick={e => e.stopPropagation()}>
                   <div className="sk-new-inst-head">
@@ -2958,392 +2945,7 @@ export default function InstancesPage({
               </div>
             )}
 
-            <div className="sk-mod-list">
-              {filteredItems.length > 0 ? (
-                (() => {
-                  const folderList = modFoldersMap[currentFolderScopeKey] ?? [];
-                  const filteredByKey = new Map(filteredItems.map(it => [normalizeModFileKey(it.fileName), it]));
-                  const assignedKeys = new Set(folderList.flatMap(f => f.itemKeys));
-                  const visibleFolders = folderList
-                    .map(folder => {
-                      const folderItems = folder.itemKeys
-                        .map(k => filteredByKey.get(k))
-                        .filter((it): it is InstalledContentItem => !!it);
-                      return { folder, folderItems };
-                    })
-                    .filter(entry => entry.folderItems.length > 0);
-                  const looseFilteredItems = filteredItems.filter(
-                    it => !assignedKeys.has(normalizeModFileKey(it.fileName))
-                  );
-
-                  const renderModRow = (
-                    item: InstalledContentItem,
-                    folderCtx?: { folderId: string; index: number; total: number } | null
-                  ) => {
-                    const checked = selectedItemIds.includes(item.id);
-                    const compat = isModpackInst ? { incompatible: false, reason: "" } : getItemCompatibility(item, activeInstance);
-                    const pendingUpdate = isModpackInst ? undefined : updatesMap[item.id];
-                    const isUpdatingThis = !!updatingItemIds[item.id];
-                    const itemSource = getItemSource(item);
-                    const itemKey = normalizeModFileKey(item.fileName);
-
-                    return (
-                      <div
-                        className={`sk-mod-item ${!item.enabled ? "disabled" : ""} ${compat.incompatible ? "incompatible" : ""} ${checked ? "selected" : ""}`}
-                        key={item.id}
-                      >
-                        <div className="sk-mod-left">
-                          {selectMode && (
-                            <button
-                              type="button"
-                              className={`sk-check-box ${checked ? "checked" : ""}`}
-                              onClick={e => {
-                                e.stopPropagation();
-                                setSelectedItemIds(old =>
-                                  old.includes(item.id) ? old.filter(x => x !== item.id) : [...old, item.id]
-                                );
-                              }}
-                              aria-label={checked ? "Deseleccionar" : "Seleccionar"}
-                              aria-pressed={checked}
-                            >
-                              {checked && (
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-                                  <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                              )}
-                            </button>
-                          )}
-                          <div className="sk-mod-thumb-wrap">
-                            <div
-                              className={`sk-mod-thumb ${
-                                refreshingMods || isUpdatingThis || (enrichingIcons && !item.iconUrl)
-                                  ? "reloading"
-                                  : ""
-                              }`}
-                            >
-                              {item.iconUrl ? <img src={item.iconUrl} alt={item.name} /> : <Package size={18} />}
-                              {(refreshingMods || isUpdatingThis || (enrichingIcons && !item.iconUrl)) && (
-                                <div className="sk-thumb-reload-overlay">
-                                  <LoaderCircle size={14} className="mods-spinner" />
-                                </div>
-                              )}
-                            </div>
-                            {itemSource && <SourceCornerBadge source={itemSource} />}
-                          </div>
-
-                          <div className="sk-mod-copy">
-                            <div className="sk-mod-title-line">
-                              <strong>{item.name}</strong>
-                              <span className="sk-mod-ver-pill">{item.versionLabel}</span>
-                              {compat.incompatible && (
-                                <span className="sk-mod-incompat-pill">
-                                  <TriangleAlert size={11} /> Incompatible
-                                </span>
-                              )}
-                              {!compat.incompatible && pendingUpdate && (
-                                <span className="sk-mod-outdated-pill">
-                                  Más reciente en {formatSourceLabel(pendingUpdate.source)} → {pendingUpdate.versionNumber}
-                                </span>
-                              )}
-                            </div>
-                            <small>
-                              {compat.incompatible
-                                ? `${compat.reason} · ${item.fileName}`
-                                : item.description || `${item.fileName} · por ${item.author}`}
-                            </small>
-                          </div>
-                        </div>
-
-                        <div className="sk-mod-actions">
-                          {pendingUpdate && compat.incompatible ? (
-                            <button
-                              type="button"
-                              className="sk-mod-fix-btn"
-                              disabled={isUpdatingThis || updatingAll}
-                              onClick={() => void applySingleUpdate(item, pendingUpdate)}
-                              title={`Instalar ${pendingUpdate.versionNumber} (${formatSourceLabel(pendingUpdate.source)}) y borrar ${item.fileName}`}
-                            >
-                              {isUpdatingThis ? <LoaderCircle size={13} className="mods-spinner" /> : <ArrowUpCircle size={14} />}
-                              <span>Instalar {pendingUpdate.versionNumber} ({pendingUpdate.source === "curseforge" ? "CF" : "MR"})</span>
-                            </button>
-                          ) : pendingUpdate ? (
-                            <button
-                              type="button"
-                              className="sk-mod-update-btn"
-                              disabled={isUpdatingThis || updatingAll}
-                              onClick={() => void applySingleUpdate(item, pendingUpdate)}
-                              title={`Instalar ${pendingUpdate.versionNumber} desde ${formatSourceLabel(pendingUpdate.source)} y borrar la anterior`}
-                            >
-                              {isUpdatingThis ? <LoaderCircle size={14} className="mods-spinner" /> : <ArrowUpCircle size={15} />}
-                            </button>
-                          ) : null}
-
-                          {folderCtx && (
-                            <div className="sk-order-pair">
-                              <button
-                                type="button"
-                                className="sk-action-icon"
-                                disabled={folderCtx.index === 0}
-                                onClick={() => moveItemInFolder(folderCtx.folderId, itemKey, -1)}
-                                title="Subir orden"
-                              >
-                                <ChevronUp size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                className="sk-action-icon"
-                                disabled={folderCtx.index >= folderCtx.total - 1}
-                                onClick={() => moveItemInFolder(folderCtx.folderId, itemKey, 1)}
-                                title="Bajar orden"
-                              >
-                                <ChevronDown size={13} />
-                              </button>
-                            </div>
-                          )}
-
-                          <button
-                            type="button"
-                            className="sk-action-icon"
-                            onClick={() => void openChangeModVersion(item)}
-                            title="Cambiar versión"
-                          >
-                            <ArrowLeftRight size={14} />
-                          </button>
-
-                          <button
-                            type="button"
-                            className="sk-action-icon"
-                            onClick={() => {
-                              void (async () => {
-                                const kind = item.type;
-                                let url = "";
-                                if (itemSource === "curseforge") {
-                                  const cfCat = kind === "resourcepack" ? "texture-packs" : kind === "shader" ? "shaders" : kind === "datapack" ? "data-packs" : "mc-mods";
-                                  const cfId = item.curseforgeId ? String(item.curseforgeId) : (item.projectId && /^\d+$/.test(item.projectId) ? item.projectId : "");
-                                  if (item.slug && !/\s/.test(item.slug)) {
-                                    url = `https://www.curseforge.com/minecraft/${cfCat}/${encodeURIComponent(item.slug)}`;
-                                  } else if (cfId) {
-                                    url = `https://www.curseforge.com/projects/${cfId}`;
-                                  } else {
-                                    url = `https://www.curseforge.com/minecraft/search?class=${cfCat}&search=${encodeURIComponent(item.name)}`;
-                                  }
-                                } else {
-                                  const mrCat = kind === "resourcepack" ? "resourcepack" : kind === "shader" ? "shader" : kind === "datapack" ? "datapack" : "mod";
-                                  const mrId = (item.slug && !/\s/.test(item.slug)) ? item.slug : (item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : "");
-                                  if (mrId) {
-                                    url = `https://modrinth.com/${mrCat}/${encodeURIComponent(mrId)}`;
-                                  } else {
-                                    try {
-                                      const res = await fetch(`https://api.modrinth.com/v2/search?query=${encodeURIComponent(item.name)}&limit=1`);
-                                      if (res.ok) {
-                                        const data = await res.json();
-                                        const hit = Array.isArray(data?.hits) ? data.hits[0] : null;
-                                        const found = hit?.slug || hit?.project_id;
-                                        if (found) url = `https://modrinth.com/${mrCat}/${encodeURIComponent(found)}`;
-                                      }
-                                    } catch {}
-                                    if (!url) url = `https://modrinth.com/${mrCat}s?q=${encodeURIComponent(item.name)}`;
-                                  }
-                                }
-                                void invoke("open_external_url", { url }).catch(() => onToast?.("No se pudo abrir la pagina del mod"));
-                              })();
-                            }}
-                            title={itemSource === "curseforge" ? "Ver en CurseForge" : itemSource === "modrinth" ? "Ver en Modrinth" : "Ver pagina del mod"}
-                          >
-                            <ExternalLink size={14} />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`sk-switch ${item.enabled ? "on" : ""}`}
-                            onClick={() => void toggleInstalledItem(item)}
-                            title={item.enabled ? "Desactivar" : "Activar"}
-                          >
-                            <span className="sk-switch-thumb" />
-                          </button>
-
-                          {folderCtx && (
-                            <button
-                              type="button"
-                              className="sk-action-icon"
-                              onClick={() => removeItemFromFolder(folderCtx.folderId, itemKey)}
-                              title="Sacar de esta carpeta"
-                            >
-                              <X size={13} />
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            className="sk-action-icon danger"
-                            onClick={() => void removeInstalledItem(item)}
-                            title="Eliminar"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  };
-
-                  return (
-                    <>
-                      {visibleFolders.map(({ folder, folderItems }, fIdx) => {
-                        const catMeta = FOLDER_CATEGORIES.find(c => c.id === folder.category) ?? FOLDER_CATEGORIES[0];
-                        const stacked = folderItems.slice(0, 4);
-                        const extraCount = Math.max(0, folderItems.length - stacked.length);
-                        const enabledCount = folderItems.filter(it => it.enabled).length;
-                        const allEnabled = enabledCount > 0 && enabledCount === folderItems.length;
-                        const isCollapsed = !contentSearch.trim() && folder.collapsed;
-
-                        return (
-                          <section
-                            key={folder.id}
-                            className={`sk-mod-folder-card ${isCollapsed ? "collapsed" : ""}`}
-                            style={{ borderLeft: `3px solid ${catMeta.color}` }}
-                          >
-                            <header
-                              className="sk-mod-folder-head"
-                              onClick={() => toggleFolderCollapsed(folder.id)}
-                            >
-                              <div className="sk-mod-folder-head-left">
-                                <button
-                                  type="button"
-                                  className="sk-folder-collapse-btn"
-                                  onClick={e => { e.stopPropagation(); toggleFolderCollapsed(folder.id); }}
-                                  title={isCollapsed ? "Expandir carpeta" : "Contraer carpeta"}
-                                >
-                                  {isCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                                </button>
-
-                                <div className="sk-folder-icon-stack">
-                                  {stacked.map((it, idx) => (
-                                    <div key={it.id} className="sk-folder-stack-item" style={{ zIndex: idx + 1 }} title={it.name}>
-                                      {it.iconUrl ? <img src={it.iconUrl} alt={it.name} /> : <Package size={14} />}
-                                    </div>
-                                  ))}
-                                  {extraCount > 0 && (
-                                    <div className="sk-folder-stack-more" style={{ zIndex: stacked.length + 1 }}>
-                                      +{extraCount}
-                                    </div>
-                                  )}
-                                </div>
-
-                                <div className="sk-mod-folder-meta">
-                                  <div className="sk-mod-folder-title-row">
-                                    <strong>{folder.name}</strong>
-                                    <span
-                                      className="sk-folder-cat-pill"
-                                      style={{ background: catMeta.bg, color: catMeta.color, borderColor: `${catMeta.color}44` }}
-                                    >
-                                      {catMeta.label}
-                                    </span>
-                                    <span className="sk-folder-count-pill">
-                                      {enabledCount}/{folderItems.length} activos
-                                    </span>
-                                  </div>
-                                  {folder.description && <span className="sk-mod-folder-desc">{folder.description}</span>}
-                                </div>
-                              </div>
-
-                              <div className="sk-mod-folder-actions" onClick={e => e.stopPropagation()}>
-                                <div className="sk-order-pair">
-                                  <button
-                                    type="button"
-                                    className="sk-action-icon"
-                                    disabled={fIdx === 0}
-                                    onClick={() => moveFolderOrder(folder.id, -1)}
-                                    title="Subir carpeta"
-                                  >
-                                    <ChevronUp size={14} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="sk-action-icon"
-                                    disabled={fIdx >= visibleFolders.length - 1}
-                                    onClick={() => moveFolderOrder(folder.id, 1)}
-                                    title="Bajar carpeta"
-                                  >
-                                    <ChevronDown size={14} />
-                                  </button>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  className="sk-action-icon"
-                                  onClick={() => openEditFolderModal(folder)}
-                                  title="Editar carpeta"
-                                >
-                                  <Edit3 size={14} />
-                                </button>
-
-                                <button
-                                  type="button"
-                                  className="sk-action-icon"
-                                  onClick={() => ungroupFolder(folder.id)}
-                                  title="Desagrupar (saca los mods sin borrarlos)"
-                                >
-                                  <Layers size={14} />
-                                </button>
-
-                                <button
-                                  type="button"
-                                  className={`sk-switch ${allEnabled ? "on" : ""}`}
-                                  onClick={() => void toggleFolderItems(!allEnabled, folderItems)}
-                                  title={allEnabled ? "Desactivar toda la carpeta" : "Activar toda la carpeta"}
-                                >
-                                  <span className="sk-switch-thumb" />
-                                </button>
-
-                                <button
-                                  type="button"
-                                  className="sk-action-icon danger"
-                                  onClick={() => setConfirmDeleteFolder(folder)}
-                                  title="Eliminar carpeta y sus mods"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              </div>
-                            </header>
-
-                            {!isCollapsed && (
-                              <div className="sk-mod-folder-body">
-                                {folderItems.map((it, mIdx) =>
-                                  renderModRow(it, { folderId: folder.id, index: mIdx, total: folderItems.length })
-                                )}
-                              </div>
-                            )}
-                          </section>
-                        );
-                      })}
-
-                      {looseFilteredItems.map(item => renderModRow(item, null))}
-                    </>
-                  );
-                })()
-              ) : (
-                <div className="nx-empty-library">
-                  <p>No hay elementos instalados en esta categoría todavía.</p>
-                  <button
-                    type="button"
-                    className="sk-add-btn"
-                    onClick={() => {
-                      if (onOpenContentBrowser) {
-                        onOpenContentBrowser(activeInstance, contentTypeFilter, items);
-                      } else {
-                        setBrowsingStore(true);
-                      }
-                    }}
-                  >
-                    <Download size={14} /> Añadir contenido
-                  </button>
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {instanceTab === "Keybinds" && (
+            <div className="sk-mod-list">               {filteredItems.length > 0 ? (                 <ModFoldersSection                   activeInstance={activeInstance}                   isModpackInst={isModpackInst}                   filteredItems={filteredItems}                   folderList={modFoldersMap[currentFolderScopeKey] ?? []}                   contentSearch={contentSearch}                   selectMode={selectMode}                   selectedItemIds={selectedItemIds}                   updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
           <KeybindsPanel instance={activeInstance} onToast={onToast} />
         )}
 
@@ -3678,171 +3280,7 @@ export default function InstancesPage({
     );
   }
 
-  return (
-    <div className="sk-inst-page">
-      <header className="sk-lib-header">
-        <div>
-          <h1>Biblioteca</h1>
-          <p>Gestiona tus instancias de Minecraft</p>
-        </div>
-
-        <div className="sk-lib-header-actions">
-          <button
-            type="button"
-            className="sk-icon-square"
-            style={{ width: 38, height: 38 }}
-            onClick={() => void refreshLibraryFromDisk(false)}
-            title="Detectar carpetas nuevas en .minecraft/instances"
-          >
-            <RefreshCw size={15} />
-          </button>
-          <button
-            type="button"
-            className="sk-lib-import-btn"
-            onClick={() => { setCreateModalMode("import"); setShowForm(true); }}
-          >
-            <Download size={14} /> Importar
-          </button>
-          <button
-            type="button"
-            className="sk-add-btn"
-            style={{ height: 38, padding: "0 16px" }}
-            onClick={() => { setCreateModalMode("create"); setShowForm(true); }}
-          >
-            <Plus size={15} /> Nueva instancia
-          </button>
-        </div>
-      </header>
-
-      <label className="sk-lib-searchbar">
-        <Search size={16} />
-        <input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Buscar instancias..."
-        />
-        {query && (
-          <button
-            type="button"
-            className="sk-action-icon"
-            onClick={() => setQuery("")}
-            aria-label="Limpiar búsqueda"
-          >
-            <X size={14} />
-          </button>
-        )}
-      </label>
-
-      <div className="sk-lib-subbar">
-        <div className="sk-lib-count">
-          Instancias <span>({visibleInstances.length} encontradas)</span>
-        </div>
-
-        <div className="sk-lib-controls">
-          <SkSelect
-            size="sm"
-            icon={<ArrowUpDown size={13} />}
-            minWidth={170}
-            value={sort}
-            onChange={val => setSort(val as SortMode)}
-            options={[
-              { value: "lastPlayed", label: "Última vez jugado" },
-              { value: "name", label: "Nombre A-Z" },
-              { value: "version", label: "Versión" }
-            ]}
-          />
-
-          <div className="sk-lib-view-toggle">
-            <button
-              type="button"
-              className={view === "grid" ? "active" : ""}
-              onClick={() => setView("grid")}
-              title="Vista cuadrícula"
-            >
-              <LayoutGrid size={15} />
-            </button>
-            <button
-              type="button"
-              className={view === "list" ? "active" : ""}
-              onClick={() => setView("list")}
-              title="Vista lista"
-            >
-              <List size={15} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {error && <div className="nx-inline-error">{error}</div>}
-
-      <div className={`sk-lib-grid ${view}`}>
-        {visibleInstances.map(inst => {
-          const isSelected = selectedName === inst.name;
-          return (
-            <article
-              key={inst.id}
-              className={`sk-lib-card ${isSelected ? "active" : ""}`}
-              onClick={() => {
-                onSelect(inst.name, inst.version, inst.loader);
-                setActiveInstanceId(inst.id);
-                setInstanceTab(tabPrefs.favorite);
-                setBrowsingStore(false);
-              }}
-            >
-              <div className="sk-lib-card-body">
-                <div className="sk-lib-card-top">
-                  {renderInstanceAvatar(inst, "sk-lib-icon-box")}
-                  <span className="sk-lib-date">
-                    <Calendar size={12} /> {formatLastPlayed(inst.last_played_at)}
-                  </span>
-                </div>
-
-                <div className="sk-lib-card-mid">
-                  <h3>{inst.name}</h3>
-                  <span className="sk-lib-playtime">
-                    <Clock size={12} /> {formatPlaytime(inst.play_time_secs)}
-                  </span>
-                </div>
-
-                <div className="sk-lib-card-foot">
-                  <span className={`sk-loader-badge ${inst.loader.toLowerCase()}`}>
-                    {inst.loader}
-                  </span>
-                  <span className="sk-ver-pill">{inst.version}</span>
-                </div>
-              </div>
-
-              <div className="sk-lib-hover-overlay">
-                <button
-                  type="button"
-                  className="sk-hover-play"
-                  onClick={e => {
-                    e.stopPropagation();
-                    onSelect(inst.name, inst.version, inst.loader);
-                    onPlayInstance?.(inst);
-                  }}
-                >
-                  <Play size={14} fill="currentColor" />
-                  <span>{launchStatus?.instanceId === inst.id && launchStatus.phase === "running" ? "En ejecución" : launchingId === inst.id || (launchStatus?.instanceId === inst.id && (launchStatus.phase === "launching" || launchStatus.phase === "installing")) ? "Iniciando..." : "Jugar ahora"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="sk-hover-gear"
-                  onClick={e => {
-                    e.stopPropagation();
-                    setSettingsModalInstance(inst);
-                  }}
-                  title="Ajustes de la instancia"
-                >
-                  <Settings size={16} />
-                </button>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-
-      {showForm && (
+  return (     <div className="sk-inst-page">       <LibraryView         visibleInstances={visibleInstances}         selectedName={selectedName}         query={query}         sort={sort}         view={view}         error={error}         launchingId={launchingId}         launchStatus={launchStatus}         onQueryChange={setQuery}         onSortChange={setSort}         onViewChange={setView}         onRefreshLibrary={() => void refreshLibraryFromDisk(false)}         onOpenCreateModal={mode => { setCreateModalMode(mode); setShowForm(true); }}         onOpenInstance={inst => { onSelect(inst.name, inst.version, inst.loader); setActiveInstanceId(inst.id); setInstanceTab(tabPrefs.favorite); setBrowsingStore(false); }}         onPlayInstance={inst => { onSelect(inst.name, inst.version, inst.loader); onPlayInstance?.(inst); }}         onOpenSettings={inst => setSettingsModalInstance(inst)}         renderInstanceAvatar={renderInstanceAvatar}       />       {showForm && (
         <CreateInstanceModal
           versions={versions}
           versionsLoading={versionsLoading}
