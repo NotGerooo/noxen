@@ -60,6 +60,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             stores::load_mod_folders,
             stores::save_mod_folders,
+            stores::load_mod_order,
+            stores::save_mod_order,
             stores::load_accounts_store,
             stores::save_accounts_store,
             stores::load_instance_tabs,

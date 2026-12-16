@@ -1,10 +1,10 @@
 name: Publicar Release Oficial
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 jobs:
   build-release:
@@ -16,17 +16,34 @@ jobs:
       - name: Descargar codigo fuente
         uses: actions/checkout@v4
 
+      - name: Verificar si el release ya fue publicado
+        id: check_rel
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $exists = $false
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $tag) {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) { $exists = $true }
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "skip=$exists"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Instalar Node.js
+        if: steps.check_rel.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
       - name: Instalar Rust estable
+        if: steps.check_rel.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
       - name: Cache de dependencias Rust
+        if: steps.check_rel.outputs.skip != 'true'
         uses: swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -34,30 +51,42 @@ jobs:
             noxen-setup/src-tauri -> noxen-setup/src-tauri/target
 
       - name: Instalar dependencias npm (Noxen)
+        if: steps.check_rel.outputs.skip != 'true'
         run: npm ci
 
       - name: Compilar Noxen Launcher release
+        if: steps.check_rel.outputs.skip != 'true'
         run: npm run tauri build
 
       - name: Instalar dependencias npm (Setup)
+        if: steps.check_rel.outputs.skip != 'true'
         run: |
           cd noxen-setup
           npm ci
 
-      - name: Empaquetar y compilar Noxen-Setup
+      - name: Empaquetar y compilar Noxen-Setup y SHA-256
+        if: steps.check_rel.outputs.skip != 'true'
         shell: pwsh
         run: |
           cd noxen-setup
           Compress-Archive -Path "..\src-tauri\target\release\noxen.exe" -DestinationPath ".\payload.zip" -Force
           npm run tauri build
           Copy-Item "src-tauri\target\release\noxen-setup.exe" "..\Noxen-Setup.exe" -Force
+          cd ..
+          $h1 = (Get-FileHash "src-tauri\target\release\noxen.exe" -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("noxen.exe.sha256", "$h1  noxen.exe`n")
+          $h2 = (Get-FileHash "Noxen-Setup.exe" -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("Noxen-Setup.exe.sha256", "$h2  Noxen-Setup.exe`n")
 
       - name: Crear Release en GitHub
+        if: steps.check_rel.outputs.skip != 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
             src-tauri/target/release/noxen.exe
+            noxen.exe.sha256
             Noxen-Setup.exe
+            Noxen-Setup.exe.sha256
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

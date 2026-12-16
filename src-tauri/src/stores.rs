@@ -93,3 +93,5 @@ pub fn save_mod_folders(data_json: String, app: AppHandle) -> Result<(), String>
 #[tauri::command] pub fn load_custom_icons(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_custom_icons.json") }
 
 #[tauri::command] pub fn save_custom_icons(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_custom_icons.json", data_json) }
+
+#[tauri::command] pub fn load_mod_order(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_mod_order.json") }  #[tauri::command] pub fn save_mod_order(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_mod_order.json", data_json) }

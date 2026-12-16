@@ -897,3 +897,13 @@ html[data-sk-theme="light"] .sk-modpack-progress { background: rgba(255, 255, 25
 .sk-source-switch button.src-cf svg { color: #f16436; }
 html[data-sk-theme="light"] .sk-source-switch button.src-mr svg { color: #15803d; }
 html[data-sk-theme="light"] .sk-source-switch button.src-cf svg { color: #c2410c; }
+.sk-smart-search-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--nx-accent-hover);
+  background: rgba(var(--nx-accent-rgb), 0.1);
+  border: 1px solid rgba(var(--nx-accent-rgb), 0.25);
+  border-radius: 9px;
+  padding: 6px 12px;
+  width: fit-content;
+}

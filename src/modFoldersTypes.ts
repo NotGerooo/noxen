@@ -9,7 +9,7 @@ export type DiskModInfo = { file_name: string; content_type: "mod" | "resourcepa
 export type ModFolderCategory = "performance" | "libraries" | "visuals" | "gameplay" | "utilities" | "custom";
 export type ModFolderItem = { id: string; name: string; category: ModFolderCategory; description: string; collapsed: boolean; itemKeys: string[] };
 
-export const MOD_FOLDERS_STORAGE_KEY = "noxen_mod_folders_v1";
+export const MOD_FOLDERS_STORAGE_KEY = "noxen_mod_folders_v1"; export const MOD_ORDER_STORAGE_KEY = "noxen_mod_order_v1";
 
 export const FOLDER_CATEGORIES: { id: ModFolderCategory; label: string; color: string; bg: string; desc: string }[] = [
   { id: "performance", label: "Rendimiento", color: "#10b981", bg: "rgba(16, 185, 129, 0.16)", desc: "FPS, memoria y optimizacion" },
@@ -33,7 +33,7 @@ export function loadModFoldersMap(): Record<string, ModFolderItem[]> {
   } catch { return {}; }
 }
 
-export function saveModFoldersMap(map: Record<string, ModFolderItem[]>) {
+export function loadModOrderMap(): Record<string, string[]> {   try {     const raw = localStorage.getItem(MOD_ORDER_STORAGE_KEY);     if (!raw) return {};     const parsed = JSON.parse(raw);     return parsed && typeof parsed === "object" ? parsed : {};   } catch { return {}; } }  export function saveModOrderMap(map: Record<string, string[]>) {   try {     const json = JSON.stringify(map);     localStorage.setItem(MOD_ORDER_STORAGE_KEY, json);     void invoke("save_mod_order", { dataJson: json }).catch(() => {});   } catch {} }  export function saveModFoldersMap(map: Record<string, ModFolderItem[]>) {
   try {
     const json = JSON.stringify(map);
     localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, json);

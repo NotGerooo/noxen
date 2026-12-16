@@ -67,7 +67,8 @@ import {
 } from "./modpackMetaStore";
 import { loadUiSettings } from "./settingsStore";
 import { bootCache } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView";
-import { SourceCornerBadge } from "./SourceLogos"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory, isClearLibraryMod, normalizeModDepId,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, normalizeModFileKey, saveModFoldersMap } from "./modFoldersTypes";
+import { SourceCornerBadge } from "./SourceLogos";
+import { scoreLocalSmartItem } from "./smartSearch"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, MOD_ORDER_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory, isClearLibraryMod, normalizeModDepId,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, loadModOrderMap, normalizeModFileKey, saveModFoldersMap, saveModOrderMap } from "./modFoldersTypes";
 
 export type InstanceLaunchStatus = {
   instanceId: string;
@@ -304,7 +305,7 @@ export default function InstancesPage({
     useState<InstalledContentItem["type"]>("mod");
   const [selectMode, setSelectMode] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
-  const [modFoldersMap, setModFoldersMap] = useState<Record<string, ModFolderItem[]>>(() => loadModFoldersMap());
+  const [modFoldersMap, setModFoldersMap] = useState<Record<string, ModFolderItem[]>>(() => loadModFoldersMap());   const [modOrderMap, setModOrderMap] = useState<Record<string, string[]>>(() => loadModOrderMap());
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [folderNameDraft, setFolderNameDraft] = useState("");
@@ -344,7 +345,7 @@ export default function InstancesPage({
   const checkSeqRef = useRef(0);
   const activeInstanceIdRef = useRef<string | null>(activeInstanceId);
   const skipNextSaveRef = useRef(true);
-  const diskInstancesLoadedRef = useRef(false);
+  const diskInstancesLoadedRef = useRef(false);   const modFoldersUserEditedRef = useRef(false);   const modOrderUserEditedRef = useRef(false);   const modOrderMapRef = useRef(modOrderMap);   modOrderMapRef.current = modOrderMap;
   activeInstanceIdRef.current = activeInstanceId;
   const tabsHydratedRef = useRef(false);
   const tabPrefsUserEditedRef = useRef(false);
@@ -512,6 +513,7 @@ export default function InstancesPage({
 
   useEffect(() => {
     void invoke<string>("load_mod_folders").then(raw => {
+      if (modFoldersUserEditedRef.current) return;
       if (!raw || raw.trim() === "{}" || raw.trim() === "") {
         const lsFolders = loadModFoldersMap();
         if (Object.keys(lsFolders).length > 0) saveModFoldersMap(lsFolders);
@@ -520,8 +522,26 @@ export default function InstancesPage({
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         setModFoldersMap(prev => {
+          if (modFoldersUserEditedRef.current) return prev;
           const merged = { ...prev, ...parsed };
           try { localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      }
+    }).catch(() => {});
+    void invoke<string>("load_mod_order").then(raw => {
+      if (modOrderUserEditedRef.current) return;
+      if (!raw || raw.trim() === "{}" || raw.trim() === "") {
+        const lsOrder = loadModOrderMap();
+        if (Object.keys(lsOrder).length > 0) saveModOrderMap(lsOrder);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        setModOrderMap(prev => {
+          if (modOrderUserEditedRef.current) return prev;
+          const merged = { ...prev, ...parsed };
+          try { localStorage.setItem(MOD_ORDER_STORAGE_KEY, JSON.stringify(merged)); } catch {}
           return merged;
         });
       }
@@ -1048,18 +1068,22 @@ export default function InstancesPage({
           });
         }
       });
-      const prevOrder = new Map<string, number>();
-      current.forEach((it, idx) => prevOrder.set(it.id, idx));
-      merged.sort((a, b) => {
-        const ia = prevOrder.get(a.id); const ib = prevOrder.get(b.id);
-        if (ia !== undefined && ib !== undefined) return ia - ib;
-        if (ia !== undefined) return -1; if (ib !== undefined) return 1; return 0;
-      });
       renamedKeys.forEach(r => replaceModKeyInFolders(instId, r.type, r.oldFile, r.newFile));
-
-      let updatedSnapshot = diskMods.length > 0 ? merged : current;
+      const applySavedOrder = (arr: InstalledContentItem[]) => sortListByOrderMap(arr, instId, modOrderMapRef.current);
+      let updatedSnapshot = diskMods.length > 0 ? applySavedOrder(merged) : applySavedOrder(current);
       if (diskMods.length > 0) {
-        setInstalledByInstance(prev => ({ ...prev, [instId]: merged }));
+        setInstalledByInstance(prev => {
+          const liveCurrent = prev[instId] ?? current;
+          const livePos = new Map<string, number>();
+          liveCurrent.forEach((it, idx) => livePos.set(normalizeModFileKey(it.fileName), idx));
+          const reordered = [...merged].sort((a, b) => {
+            const ia = livePos.get(normalizeModFileKey(a.fileName));
+            const ib = livePos.get(normalizeModFileKey(b.fileName));
+            if (ia !== undefined && ib !== undefined) return ia - ib;
+            if (ia !== undefined) return -1; if (ib !== undefined) return 1; return 0;
+          });
+          return { ...prev, [instId]: applySavedOrder(reordered) };
+        });
       }
 
       const missingIcons = updatedSnapshot.filter(it => !!it.sha1 && (!it.iconUrl || !it.projectId || it.author === "Local" || it.description === "Incluido en el modpack" || !it.slug || it.categories === undefined || it.requiredProjectIds === undefined));
@@ -1134,7 +1158,12 @@ export default function InstancesPage({
               requiredProjectIds: reqPids ?? []
             };
           });
-          setInstalledByInstance(prev => ({ ...prev, [instId]: updatedSnapshot }));
+          const enrichedById = new Map(updatedSnapshot.map(it => [it.id, it]));
+          setInstalledByInstance(prev => {
+            const liveList = prev[instId] ?? updatedSnapshot;
+            const mergedLive = liveList.map(it => enrichedById.get(it.id) ?? it);
+            return { ...prev, [instId]: sortListByOrderMap(mergedLive, instId, modOrderMapRef.current) };
+          });
         }
       }
 
@@ -1857,8 +1886,49 @@ export default function InstancesPage({
 
   const currentFolderScopeKey = activeInstance ? `${activeInstance.id}::${contentTypeFilter}` : "";
 
+  const sortListByOrderMap = (list: InstalledContentItem[], instId: string, orderMap: Record<string, string[]>): InstalledContentItem[] => {
+    const orderByType = new Map<string, Map<string, number>>();
+    (["mod", "resourcepack", "shader", "datapack"] as const).forEach(tp => {
+      const arr = orderMap[`${instId}::${tp}`];
+      if (arr && arr.length > 0) {
+        const m = new Map<string, number>();
+        arr.forEach((k, idx) => { if (!m.has(k)) m.set(k, idx); });
+        orderByType.set(tp, m);
+      }
+    });
+    if (orderByType.size === 0) return list;
+    return list
+      .map((item, origIdx) => ({ item, origIdx }))
+      .sort((a, b) => {
+        if (a.item.type === b.item.type) {
+          const m = orderByType.get(a.item.type);
+          if (m) {
+            const ia = m.get(normalizeModFileKey(a.item.fileName));
+            const ib = m.get(normalizeModFileKey(b.item.fileName));
+            if (ia !== undefined && ib !== undefined) return ia - ib;
+            if (ia !== undefined) return -1;
+            if (ib !== undefined) return 1;
+          }
+        }
+        return a.origIdx - b.origIdx;
+      })
+      .map(x => x.item);
+  };
+
+  const updateLooseOrderForCurrentScope = (nextKeys: string[]) => {
+    if (!currentFolderScopeKey) return;
+    modOrderUserEditedRef.current = true;
+    setModOrderMap(prev => {
+      const nextMap = { ...prev, [currentFolderScopeKey]: nextKeys };
+      modOrderMapRef.current = nextMap;
+      saveModOrderMap(nextMap);
+      return nextMap;
+    });
+  };
+
   const updateFoldersForCurrentScope = (updater: (prev: ModFolderItem[]) => ModFolderItem[]) => {
     if (!currentFolderScopeKey) return;
+    modFoldersUserEditedRef.current = true;
     setModFoldersMap(prev => {
       const nextList = updater(prev[currentFolderScopeKey] ?? []);
       const nextMap = { ...prev, [currentFolderScopeKey]: nextList };
@@ -2068,8 +2138,23 @@ export default function InstancesPage({
         return { ...folder, itemKeys: replaced };
       });
       if (!changed) return prev;
+      modFoldersUserEditedRef.current = true;
       const nextMap = { ...prev, [scopeKey]: nextList };
       saveModFoldersMap(nextMap);
+      return nextMap;
+    });
+    setModOrderMap(prev => {
+      const arr = prev[scopeKey];
+      if (!arr || !arr.includes(oldKey)) return prev;
+      const replaced: string[] = [];
+      arr.forEach(k => {
+        const target = k === oldKey ? newKey : k;
+        if (!replaced.includes(target)) replaced.push(target);
+      });
+      modOrderUserEditedRef.current = true;
+      const nextMap = { ...prev, [scopeKey]: replaced };
+      modOrderMapRef.current = nextMap;
+      saveModOrderMap(nextMap);
       return nextMap;
     });
   };
@@ -2178,15 +2263,20 @@ export default function InstancesPage({
 
   const handleReorderLooseMod = (itemKey: string, targetItemKey: string, insertAfter: boolean) => {
     if (!activeInstance || !itemKey || !targetItemKey || itemKey === targetItemKey) return;
+    const currentList = installedByInstance[activeInstance.id] ?? [];
+    const list = [...sortListByOrderMap(currentList, activeInstance.id, modOrderMapRef.current)];
+    const fromIdx = list.findIndex(it => it.type === contentTypeFilter && normalizeModFileKey(it.fileName) === itemKey);
+    if (fromIdx < 0) return;
+    const [moved] = list.splice(fromIdx, 1);
+    const toIdx = list.findIndex(it => it.type === contentTypeFilter && normalizeModFileKey(it.fileName) === targetItemKey);
+    if (toIdx < 0) return;
+    list.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
+    const orderedKeys = list.filter(it => it.type === contentTypeFilter).map(it => normalizeModFileKey(it.fileName));
+    updateLooseOrderForCurrentScope(orderedKeys);
     setInstalledByInstance(prev => {
-      const list = [...(prev[activeInstance.id] ?? [])];
-      const fromIdx = list.findIndex(it => it.type === contentTypeFilter && normalizeModFileKey(it.fileName) === itemKey);
-      if (fromIdx < 0) return prev;
-      const [moved] = list.splice(fromIdx, 1);
-      const toIdx = list.findIndex(it => it.type === contentTypeFilter && normalizeModFileKey(it.fileName) === targetItemKey);
-      if (toIdx < 0) { list.splice(fromIdx, 0, moved); return prev; }
-      list.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
-      return { ...prev, [activeInstance.id]: list };
+      const next = { ...prev, [activeInstance.id]: list };
+      try { localStorage.setItem("noxen-instance-content", JSON.stringify(next)); } catch {}
+      return next;
     });
   };
 
@@ -2295,13 +2385,14 @@ export default function InstancesPage({
       shader: items.filter(i => i.type === "shader").length,
       datapack: items.filter(i => i.type === "datapack").length
     };
-    const itemsInCategory = items.filter(it => it.type === contentTypeFilter);
-    const filteredItems = itemsInCategory.filter(it => {
-      const matchesQuery =
-        !contentSearch.trim() ||
-        `${it.name} ${it.author} ${it.fileName}`.toLowerCase().includes(contentSearch.trim().toLowerCase());
-      return matchesQuery;
-    });
+    const itemsInCategory = sortListByOrderMap(items.filter(it => it.type === contentTypeFilter), activeInstance.id, modOrderMap);
+    const filteredItems = contentSearch.trim()
+      ? itemsInCategory
+          .map(it => ({ it, score: scoreLocalSmartItem(it, contentSearch) }))
+          .filter(x => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map(x => x.it)
+      : itemsInCategory;
 
     const incompatibleItems = itemsInCategory.filter(
       it => getItemCompatibility(it, activeInstance).incompatible

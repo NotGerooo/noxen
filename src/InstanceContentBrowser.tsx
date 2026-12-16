@@ -28,6 +28,7 @@ import SkSelect from "./SkSelect";
 import ProjectDetailView, { type ProjectVersionItem } from "./ProjectDetailView";
 import type { InstanceItem } from "./InstanceSettingsModal";
 import { ModrinthIcon as ModrinthLogo, CurseForgeIcon as CurseForgeLogo } from "./SourceLogos";
+import { prepareRemoteSmartQuery, rankRemoteSmartResults } from "./smartSearch";
 
 export interface InstalledContentItem {
   sha1?: string | null;
@@ -211,6 +212,7 @@ export default function InstanceContentBrowser({
 
   const [items, setItems] = useState<ModrinthProject[]>([]);
   const [totalHits, setTotalHits] = useState(0);
+  const [smartHint, setSmartHint] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -222,32 +224,66 @@ export default function InstanceContentBrowser({
       setLoading(true);
       setError("");
       const cfKey = loadUiSettings().curseforgeApiKey || null;
+      const smart = prepareRemoteSmartQuery(query);
+      if (active) setSmartHint(smart.hintLabel);
+      const effSort = smart.isDescriptive ? "relevance" : sortMode;
       try {
-        const res =
+        const searchTask =
           source === "curseforge"
-            ? await invoke<ModrinthSearchResponse>("search_curseforge_paged", {
+            ? invoke<ModrinthSearchResponse>("search_curseforge_paged", {
                 projectType: kind,
-                query: query.trim(),
+                query: smart.apiQuery,
                 versions: selectedVersion ? [selectedVersion] : [],
                 loaders: kind === "mod" ? selectedLoaders : [],
-                sortIndex: sortMode,
+                sortIndex: effSort,
                 offset: (page - 1) * PAGE_SIZE,
                 limit: PAGE_SIZE,
                 apiKey: cfKey
               })
-            : await invoke<ModrinthSearchResponse>("search_modrinth_paged", {
+            : invoke<ModrinthSearchResponse>("search_modrinth_paged", {
                 projectType: kind,
-                query: query.trim(),
+                query: smart.apiQuery,
                 versions: selectedVersion ? [selectedVersion] : [],
                 loaders: kind === "mod" ? selectedLoaders : [],
                 categories: selectedCategories,
-                sortIndex: sortMode,
+                sortIndex: effSort,
                 offset: (page - 1) * PAGE_SIZE,
                 limit: PAGE_SIZE
               });
+        const fetchAuthorProjects = async (): Promise<ModrinthProject[]> => {
+          if (source !== "modrinth" || !smart.authorCandidate || page !== 1) return [];
+          const ctrl = new AbortController();
+          const tm = window.setTimeout(() => ctrl.abort(), 2400);
+          try {
+            const r = await fetch(`https://api.modrinth.com/v2/user/${encodeURIComponent(smart.authorCandidate)}/projects`, { signal: ctrl.signal });
+            if (!r.ok) return [];
+            const arr = (await r.json()) as Array<{ id?: string; slug?: string; title?: string; description?: string; categories?: string[]; downloads?: number; icon_url?: string | null; project_type?: string; game_versions?: string[]; loaders?: string[] }>;
+            if (!Array.isArray(arr)) return [];
+            return arr
+              .filter(p => p?.id && (!p.project_type || p.project_type === kind))
+              .filter(p => !selectedVersion || !Array.isArray(p.game_versions) || p.game_versions.includes(selectedVersion))
+              .filter(p => kind !== "mod" || selectedLoaders.length === 0 || !Array.isArray(p.loaders) || selectedLoaders.some(ld => p.loaders!.includes(ld)))
+              .slice(0, 8)
+              .map(p => ({
+                project_id: String(p.id),
+                slug: String(p.slug || p.id),
+                title: String(p.title || p.slug || ""),
+                description: String(p.description || ""),
+                categories: Array.isArray(p.categories) ? p.categories : [],
+                downloads: Number(p.downloads || 0),
+                icon_url: p.icon_url ?? null,
+                gallery: [],
+                featured_gallery: null,
+                author: smart.authorCandidate as string
+              }));
+          } catch { return []; } finally { window.clearTimeout(tm); }
+        };
+        const [res, authorHits] = await Promise.all([searchTask, fetchAuthorProjects()]);
         if (active) {
-          setItems(res.hits);
-          setTotalHits(res.total_hits);
+          const seenIds = new Set(res.hits.map(h => h.project_id));
+          const combined = [...authorHits.filter(ah => !seenIds.has(ah.project_id)), ...res.hits];
+          setItems(rankRemoteSmartResults(combined, query));
+          setTotalHits(res.total_hits + authorHits.filter(ah => !seenIds.has(ah.project_id)).length);
         }
       } catch (err) {
         if (active) {
@@ -514,6 +550,7 @@ export default function InstanceContentBrowser({
             </div>
           </div>
 
+          {smartHint && <div className="sk-smart-search-hint">{smartHint}</div>}
           {error && <div className="nx-inline-error">{error}</div>}
 
           {loading ? (
