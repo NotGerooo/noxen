@@ -1576,3 +1576,7 @@ html[data-sk-theme="light"] .nx-rot-dot:hover { background: rgba(15, 23, 42, 0.4
   border-color: #363c48;
   color: #9aa2b1;
 }
+.sk-source-pill.modrinth { color: #1bd96a; border-color: rgba(27, 217, 106, 0.35); }
+.sk-source-pill.curseforge { color: #f16436; border-color: rgba(241, 100, 54, 0.35); }
+html[data-sk-theme="light"] .sk-source-pill.modrinth { color: #15803d; border-color: rgba(21, 128, 61, 0.3); }
+html[data-sk-theme="light"] .sk-source-pill.curseforge { color: #c2410c; border-color: rgba(194, 65, 12, 0.3); }

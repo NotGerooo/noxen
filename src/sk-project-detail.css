@@ -471,3 +471,5 @@ html[data-sk-theme="light"] .sk-pd-markdown code { background: rgba(15, 23, 42, 
 html[data-sk-theme="light"] .sk-pd-markdown pre { background: #f1f5f9; }
 html[data-sk-theme="light"] .sk-info-rail { background: rgba(255, 255, 255, 0.86); border-color: rgba(15, 23, 42, 0.09); }
 html[data-sk-theme="light"] .sk-pd-src-badge, html[data-sk-theme="light"] .sk-pd-cat-pill, html[data-sk-theme="light"] .sk-info-avatar, html[data-sk-theme="light"] .sk-info-chip, html[data-sk-theme="light"] .sk-pd-install-btn.installed { background: rgba(15, 23, 42, 0.06); color: #11131a; }
+.sk-pd-src-badge.modrinth { color: #1bd96a; border-color: rgba(27, 217, 106, 0.32); background: rgba(27, 217, 106, 0.1); }
+.sk-pd-src-badge.curseforge { color: #f16436; border-color: rgba(241, 100, 54, 0.32); background: rgba(241, 100, 54, 0.1); }

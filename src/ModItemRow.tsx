@@ -2,23 +2,13 @@ import React from "react";
 import { ArrowLeftRight, ArrowUpCircle, ChevronDown, ChevronUp, ExternalLink, GripVertical, LoaderCircle, Package, Trash2, TriangleAlert, X } from "lucide-react";
 import type { InstalledContentItem } from "./InstanceContentBrowser";
 import { type AvailableUpdate, formatSourceLabel, getItemSource } from "./modFoldersTypes";
+import { SourceCornerBadge } from "./SourceLogos";
 
-function RowSourceCornerBadge({ source }: { source: "modrinth" | "curseforge" }) {
-  const isCf = source === "curseforge";
-  return (
-    <span className={`sk-source-corner ${isCf ? "cf" : "mr"}`} title={`Fuente: ${formatSourceLabel(source)}`}>
-      {isCf ? (
-        <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M18.9 7.1h-4.7V4.7H4.7v3.6H2.3v3.5h2.4v.4c0 2.7 1.8 4.9 4.3 5.5v2.6h6v-2.6c2.5-.6 4.3-2.8 4.3-5.5V9.5h2.4V7.1h-2.8zm-1.9 4.8c0 2-1.6 3.6-3.6 3.6h-2.8c-2 0-3.6-1.6-3.6-3.6V9.1h10v2.8z" /></svg>
-      ) : (
-        <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M12 2L3.3 7v10L12 22l8.7-5V7L12 2zm4.8 11.4l-2.1 1.2-2.7-1.6v3.1L9.5 17.5V11l2.5-1.4 4.8 2.8v1z" /></svg>
-      )}
-    </span>
-  );
-}
+
 
 export type ModItemRowProps = {
   item: InstalledContentItem; itemKey: string; selectMode: boolean; checked: boolean;
-  incompatible: boolean; compatReason: string; pendingUpdate?: AvailableUpdate;
+  incompatible: boolean; compatReason: string; unusedLibrary?: boolean; pendingUpdate?: AvailableUpdate;
   isUpdatingThis: boolean; updatingAll: boolean; refreshingMods: boolean; enrichingIcons: boolean;
   folderId: string | null; folderIndex?: number; folderTotal?: number;
   isDraggingThis: boolean; dropPosition: "before" | "after" | null;
@@ -34,7 +24,7 @@ export type ModItemRowProps = {
 };
 
 function ModItemRowComponent({
-  item, itemKey, selectMode, checked, incompatible, compatReason, pendingUpdate,
+  item, itemKey, selectMode, checked, incompatible, compatReason, unusedLibrary, pendingUpdate,
   isUpdatingThis, updatingAll, refreshingMods, enrichingIcons, folderId, folderIndex,
   folderTotal, isDraggingThis, dropPosition, onStartPointerDrag, onToggleSelect,
   onApplyUpdate, onMoveInFolder, onOpenChangeVersion, onOpenExternalPage,
@@ -62,12 +52,13 @@ function ModItemRowComponent({
             {item.iconUrl ? <img src={item.iconUrl} alt={item.name} /> : <Package size={18} />}
             {(refreshingMods || isUpdatingThis || (enrichingIcons && !item.iconUrl)) && <div className="sk-thumb-reload-overlay"><LoaderCircle size={14} className="mods-spinner" /></div>}
           </div>
-          {itemSource && <RowSourceCornerBadge source={itemSource} />}
+          {itemSource && <SourceCornerBadge source={itemSource} />}
         </div>
         <div className="sk-mod-copy">
           <div className="sk-mod-title-line">
             <strong>{item.name}</strong>
             <span className="sk-mod-ver-pill">{item.versionLabel}</span>
+            {unusedLibrary && <span className="sk-mod-unused-lib-pill" title="Librería sin uso: ningún otro mod activo en esta instancia requiere esta librería"><TriangleAlert size={11} /> Librería sin uso</span>}
             {incompatible && <span className="sk-mod-incompat-pill"><TriangleAlert size={11} /> Incompatible</span>}
             {!incompatible && pendingUpdate && <span className="sk-mod-outdated-pill">Más reciente en {formatSourceLabel(pendingUpdate.source)} → {pendingUpdate.versionNumber}</span>}
           </div>

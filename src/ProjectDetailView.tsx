@@ -21,6 +21,7 @@ import {
 import { loadUiSettings } from "./settingsStore";
 import SkSelect from "./SkSelect";
 import "./sk-project-detail.css";
+import { ModrinthIcon, CurseForgeIcon } from "./SourceLogos";
 
 export interface ProjectDetailInput {
   project_id: string;
@@ -348,8 +349,8 @@ export default function ProjectDetailView({
               <div style={{ minWidth: 0 }}>
                 <div className="sk-pd-title-row">
                   <h1>{project.title}</h1>
-                  <span className="sk-pd-src-badge" title={source === "curseforge" ? "CurseForge" : "Modrinth"}>
-                    {source === "curseforge" ? "CF" : "M"}
+                  <span className={`sk-pd-src-badge ${source}`} title={source === "curseforge" ? "CurseForge" : "Modrinth"}>
+                    {source === "curseforge" ? <CurseForgeIcon size={13} /> : <ModrinthIcon size={13} />}
                   </span>
                 </div>
                 <p className="sk-pd-desc">{project.description}</p>

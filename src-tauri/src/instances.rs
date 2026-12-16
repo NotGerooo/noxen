@@ -618,6 +618,228 @@ pub async fn sync_instance_mods(instance_id: String, app: AppHandle) -> Result<V
     tokio::task::spawn_blocking(move || sync_instance_mods_blocking(instance_id, app)).await.map_err(|e| e.to_string())?
 }
 
+#[derive(Default)]
+struct JarModMeta {
+    mod_id: Option<String>,
+    provides_ids: Vec<String>,
+    depends_on_ids: Vec<String>,
+    is_library_mod: bool,
+}
+
+fn is_platform_dep_id(id: &str) -> bool {
+    matches!(
+        id,
+        "minecraft" | "java" | "fabricloader" | "quilt-loader" | "quilt_loader" | "forge" | "neoforge" | "fml" | "modloader"
+    )
+}
+
+fn push_unique_id(list: &mut Vec<String>, raw: &str) {
+    let clean = raw.trim().to_ascii_lowercase();
+    if clean.is_empty() || is_platform_dep_id(&clean) {
+        return;
+    }
+    if !list.iter().any(|x| x == &clean) {
+        list.push(clean);
+    }
+}
+
+fn parse_mods_toml_text(text: &str, meta: &mut JarModMeta, primary_only: bool) {
+    let mut in_mods = false;
+    let mut in_deps = false;
+    let mut dep_id: Option<String> = None;
+    let mut dep_required = true;
+    let flush_dep = |d_id: &mut Option<String>, d_req: &mut bool, m: &mut JarModMeta| {
+        if !primary_only && *d_req {
+            if let Some(id) = d_id.take() {
+                push_unique_id(&mut m.depends_on_ids, &id);
+            }
+        } else {
+            *d_id = None;
+        }
+        *d_req = true;
+    };
+    for raw_line in text.lines() {
+        let no_comment = raw_line.split('#').next().unwrap_or("").trim();
+        if no_comment.is_empty() { continue; }
+        if no_comment.starts_with('[') {
+            flush_dep(&mut dep_id, &mut dep_required, meta);
+            in_mods = no_comment == "[[mods]]";
+            in_deps = no_comment.starts_with("[[dependencies");
+            continue;
+        }
+        let Some((k_raw, v_raw)) = no_comment.split_once('=') else { continue; };
+        let key = k_raw.trim();
+        let val = v_raw.trim().trim_matches(|c| c == '"' || c == '\u{0027}');
+        if in_mods && key == "modId" && !val.is_empty() {
+            let norm = val.to_ascii_lowercase();
+            if meta.mod_id.is_none() {
+                meta.mod_id = Some(norm.clone());
+            }
+            push_unique_id(&mut meta.provides_ids, &norm);
+        } else if in_deps {
+            if key == "modId" && !val.is_empty() {
+                dep_id = Some(val.to_string());
+            } else if key == "mandatory" {
+                dep_required = val.eq_ignore_ascii_case("true");
+            } else if key == "type" {
+                dep_required = val.eq_ignore_ascii_case("required");
+            }
+        }
+    }
+    flush_dep(&mut dep_id, &mut dep_required, meta);
+}
+
+fn parse_fabric_json_bytes(bytes: &[u8], meta: &mut JarModMeta, primary: bool) -> Vec<String> {
+    let mut nested_jars = Vec::new();
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else { return nested_jars; };
+    if let Some(id) = v["id"].as_str() {
+        let norm = id.trim().to_ascii_lowercase();
+        if !norm.is_empty() {
+            if primary && meta.mod_id.is_none() { meta.mod_id = Some(norm.clone()); }
+            push_unique_id(&mut meta.provides_ids, &norm);
+        }
+    }
+    if let Some(prov) = v["provides"].as_array() {
+        for p in prov {
+            if let Some(s) = p.as_str() { push_unique_id(&mut meta.provides_ids, s); }
+        }
+    }
+    if primary {
+        for dep_key in ["depends", "requires"] {
+            if let Some(obj) = v[dep_key].as_object() {
+                for (k, _) in obj { push_unique_id(&mut meta.depends_on_ids, k); }
+            }
+        }
+        if let Some(badges) = v["custom"]["modmenu"]["badges"].as_array() {
+            if badges.iter().any(|b| b.as_str().map(|s| s.eq_ignore_ascii_case("library")).unwrap_or(false)) {
+                meta.is_library_mod = true;
+            }
+        }
+        if let Some(jars) = v["jars"].as_array() {
+            for j in jars.iter().take(60) {
+                if let Some(fpath) = j["file"].as_str() { nested_jars.push(fpath.to_string()); }
+            }
+        }
+    }
+    nested_jars
+}
+
+fn inspect_jar_mod_meta(path: &Path) -> JarModMeta {
+    use std::io::{Cursor, Read};
+    let mut meta = JarModMeta::default();
+    let Ok(file) = fs::File::open(path) else { return meta; };
+    let Ok(mut jar) = zip::ZipArchive::new(file) else { return meta; };
+    let fabric_bytes: Option<Vec<u8>> = {
+        if let Ok(mut entry) = jar.by_name("fabric.mod.json") {
+            let mut buf = Vec::new();
+            if entry.size() <= 1_048_576 && entry.read_to_end(&mut buf).is_ok() { Some(buf) } else { None }
+        } else { None }
+    };
+    if let Some(bytes) = fabric_bytes {
+        let nested = parse_fabric_json_bytes(&bytes, &mut meta, true);
+        for npath in nested {
+            let sub_bytes: Option<Vec<u8>> = {
+                if let Ok(mut e) = jar.by_name(&npath) {
+                    let mut b = Vec::new();
+                    if e.size() <= 2_097_152 && e.read_to_end(&mut b).is_ok() { Some(b) } else { None }
+                } else { None }
+            };
+            if let Some(sb) = sub_bytes {
+                if let Ok(mut sub_jar) = zip::ZipArchive::new(Cursor::new(sb)) {
+                    if let Ok(mut sf) = sub_jar.by_name("fabric.mod.json") {
+                        let mut sbuf = Vec::new();
+                        if sf.size() <= 262_144 && sf.read_to_end(&mut sbuf).is_ok() {
+                            let _ = parse_fabric_json_bytes(&sbuf, &mut meta, false);
+                        }
+                    }
+                }
+            }
+        }
+        return meta;
+    }
+    let quilt_bytes: Option<Vec<u8>> = {
+        if let Ok(mut entry) = jar.by_name("quilt.mod.json") {
+            let mut buf = Vec::new();
+            if entry.size() <= 1_048_576 && entry.read_to_end(&mut buf).is_ok() { Some(buf) } else { None }
+        } else { None }
+    };
+    if let Some(bytes) = quilt_bytes {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            let ql = &v["quilt_loader"];
+            if let Some(id) = ql["id"].as_str() {
+                let norm = id.trim().to_ascii_lowercase();
+                if !norm.is_empty() { meta.mod_id = Some(norm.clone()); push_unique_id(&mut meta.provides_ids, &norm); }
+            }
+            if let Some(prov) = ql["provides"].as_array() {
+                for p in prov {
+                    if let Some(s) = p.as_str().or_else(|| p["id"].as_str()) { push_unique_id(&mut meta.provides_ids, s); }
+                }
+            }
+            if let Some(deps) = ql["depends"].as_array() {
+                for d in deps {
+                    if let Some(s) = d.as_str() {
+                        push_unique_id(&mut meta.depends_on_ids, s);
+                    } else if d["optional"].as_bool() != Some(true) {
+                        if let Some(s) = d["id"].as_str() { push_unique_id(&mut meta.depends_on_ids, s); }
+                    }
+                }
+            }
+            if let Some(badges) = v["modmenu"]["badges"].as_array() {
+                if badges.iter().any(|b| b.as_str().map(|s| s.eq_ignore_ascii_case("library")).unwrap_or(false)) {
+                    meta.is_library_mod = true;
+                }
+            }
+        }
+        return meta;
+    }
+    for toml_name in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        let toml_text: Option<String> = {
+            if let Ok(mut entry) = jar.by_name(toml_name) {
+                let mut s = String::new();
+                if entry.size() <= 1_048_576 && entry.read_to_string(&mut s).is_ok() { Some(s) } else { None }
+            } else { None }
+        };
+        if let Some(txt) = toml_text {
+            parse_mods_toml_text(&txt, &mut meta, false);
+            let jj_bytes: Option<Vec<u8>> = {
+                if let Ok(mut e) = jar.by_name("META-INF/jarjar/metadata.json") {
+                    let mut b = Vec::new();
+                    if e.size() <= 524_288 && e.read_to_end(&mut b).is_ok() { Some(b) } else { None }
+                } else { None }
+            };
+            if let Some(jb) = jj_bytes {
+                if let Ok(jv) = serde_json::from_slice::<serde_json::Value>(&jb) {
+                    if let Some(jarr) = jv["jars"].as_array() {
+                        for item in jarr.iter().take(40) {
+                            let Some(sub_p) = item["path"].as_str() else { continue; };
+                            let sub_bytes: Option<Vec<u8>> = {
+                                if let Ok(mut se) = jar.by_name(sub_p) {
+                                    let mut sb = Vec::new();
+                                    if se.size() <= 2_097_152 && se.read_to_end(&mut sb).is_ok() { Some(sb) } else { None }
+                                } else { None }
+                            };
+                            if let Some(sb) = sub_bytes {
+                                if let Ok(mut sub_jar) = zip::ZipArchive::new(Cursor::new(sb)) {
+                                    for sub_toml in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+                                        if let Ok(mut st) = sub_jar.by_name(sub_toml) {
+                                            let mut stxt = String::new();
+                                            if st.size() <= 262_144 && st.read_to_string(&mut stxt).is_ok() {
+                                                parse_mods_toml_text(&stxt, &mut meta, true);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+    meta
+}
+
 pub(crate) fn sync_instance_mods_blocking(instance_id: String, app: AppHandle) -> Result<Vec<DiskModInfo>, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
@@ -651,11 +873,20 @@ pub(crate) fn sync_instance_mods_blocking(instance_id: String, app: AppHandle) -
                     .filter(|m| m.len() <= 67_108_864)
                     .and_then(|m| cached_sha1(&path, &m))
                     .filter(|h| !h.is_empty());
+                let jar_meta = if kind == "mod" && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled")) {
+                    inspect_jar_mod_meta(&path)
+                } else {
+                    JarModMeta::default()
+                };
                 results.push(DiskModInfo {
                     file_name: fname,
                     content_type: kind.to_string(),
                     enabled,
                     sha1,
+                    mod_id: jar_meta.mod_id,
+                    provides_ids: jar_meta.provides_ids,
+                    depends_on_ids: jar_meta.depends_on_ids,
+                    is_library_mod: jar_meta.is_library_mod,
                 });
             }
         }

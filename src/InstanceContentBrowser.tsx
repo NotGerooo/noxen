@@ -27,6 +27,7 @@ import { loadUiSettings } from "./settingsStore";
 import SkSelect from "./SkSelect";
 import ProjectDetailView, { type ProjectVersionItem } from "./ProjectDetailView";
 import type { InstanceItem } from "./InstanceSettingsModal";
+import { ModrinthIcon as ModrinthLogo, CurseForgeIcon as CurseForgeLogo } from "./SourceLogos";
 
 export interface InstalledContentItem {
   sha1?: string | null;
@@ -47,6 +48,12 @@ export interface InstalledContentItem {
   description?: string;
   gameVersions?: string[];
   loaders?: string[];
+  modId?: string | null;
+  providesIds?: string[];
+  dependsOnIds?: string[];
+  isLibraryMod?: boolean;
+  categories?: string[];
+  requiredProjectIds?: string[];
 }
 
 type ModrinthProject = {
@@ -112,23 +119,7 @@ const CATEGORIES = [
   { id: "worldgen", label: "Worldgen" }
 ];
 
-function ModrinthLogo() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 2a10 10 0 1 0 10 10" />
-      <path d="M12 6a6 6 0 1 0 6 6" />
-      <path d="M15.5 8.5 19 5" />
-    </svg>
-  );
-}
 
-function CurseForgeLogo() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M4 7h11.5l3.5-2v4.5c0 2.1-1.6 3.5-3.6 3.5h-1.8l1.6 5H8.8l1.3-5H7.2C5.2 13 4 11.4 4 9.5V7z" />
-    </svg>
-  );
-}
 
 function NeoForgeIcon() {
   return (
@@ -343,6 +334,7 @@ export default function InstanceContentBrowser({
         enabled: true,
         type: kind,
         iconUrl: project.icon_url,
+        categories: project.categories,
         gameVersions: match.game_versions,
         loaders: match.loaders
       });
@@ -408,6 +400,7 @@ export default function InstanceContentBrowser({
             enabled: true,
             type: kind,
             iconUrl: detailProject.icon_url,
+            categories: detailProject.categories,
             gameVersions: ver.game_versions,
             loaders: ver.loaders
           });
@@ -554,8 +547,8 @@ export default function InstanceContentBrowser({
                     >
                       <div className="sk-browser-banner">
                         {banner && <img src={banner} alt={item.title} loading="lazy" />}
-                        <span className="sk-source-pill">
-                          {source === "curseforge" ? "CF" : "M"}
+                        <span className={`sk-source-pill ${source}`} title={source === "curseforge" ? "CurseForge" : "Modrinth"}>
+                          {source === "curseforge" ? <CurseForgeLogo size={13} /> : <ModrinthLogo size={13} />}
                         </span>
                         <div className="sk-browser-icon">
                           {item.icon_url ? (
@@ -706,7 +699,7 @@ export default function InstanceContentBrowser({
           <div className="sk-source-switch">
             <button
               type="button"
-              className={source === "modrinth" ? "active" : ""}
+              className={`src-mr ${source === "modrinth" ? "active" : ""}`}
               onClick={() => {
                 setSource("modrinth");
                 setPage(1);
@@ -717,7 +710,7 @@ export default function InstanceContentBrowser({
             </button>
             <button
               type="button"
-              className={source === "curseforge" ? "active" : ""}
+              className={`src-cf ${source === "curseforge" ? "active" : ""}`}
               onClick={() => {
                 setSource("curseforge");
                 setPage(1);

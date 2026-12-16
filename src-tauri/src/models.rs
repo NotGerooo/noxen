@@ -217,6 +217,10 @@ pub struct DiskModInfo {
     pub content_type: String,
     pub enabled: bool,
     pub sha1: Option<String>,
+    pub mod_id: Option<String>,
+    pub provides_ids: Vec<String>,
+    pub depends_on_ids: Vec<String>,
+    pub is_library_mod: bool,
 }
 
 pub(crate) const NOXEN_SKIN_AGENT_JAR: &[u8] = include_bytes!("../resources/noxen-skin-agent.jar");

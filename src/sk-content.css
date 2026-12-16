@@ -893,3 +893,7 @@ html[data-sk-theme="light"] .sk-page-btn.active { background: #11131a; color: #f
 html[data-sk-theme="light"] .sk-pick-row { background: rgba(15, 23, 42, 0.03); }
 html[data-sk-theme="light"] .sk-pick-row:hover:not(:disabled) { background: rgba(15, 23, 42, 0.07); }
 html[data-sk-theme="light"] .sk-modpack-progress { background: rgba(255, 255, 255, 0.96); }
+.sk-source-switch button.src-mr svg { color: #1bd96a; }
+.sk-source-switch button.src-cf svg { color: #f16436; }
+html[data-sk-theme="light"] .sk-source-switch button.src-mr svg { color: #15803d; }
+html[data-sk-theme="light"] .sk-source-switch button.src-cf svg { color: #c2410c; }

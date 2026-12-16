@@ -5,7 +5,7 @@ export type ModpackUpdateInfo = { source: "modrinth" | "curseforge"; projectId: 
 export type ModVersion = { id: string; version_number: string; version_type: string; game_versions: string[]; loaders: string[]; date_published: string; primary_filename?: string | null; source?: "modrinth" | "curseforge" };
 export type SearchResultLite = { hits: { project_id: string; slug: string; title: string }[] };
 export type AvailableUpdate = { projectId: string; versionId: string; versionNumber: string; fileName: string; sha1: string; source: "modrinth" | "curseforge"; datePublished?: string; gameVersions?: string[]; loaders?: string[] };
-export type DiskModInfo = { file_name: string; content_type: "mod" | "resourcepack" | "datapack" | "shader"; enabled: boolean; sha1?: string | null };
+export type DiskModInfo = { file_name: string; content_type: "mod" | "resourcepack" | "datapack" | "shader"; enabled: boolean; sha1?: string | null; mod_id?: string | null; provides_ids?: string[]; depends_on_ids?: string[]; is_library_mod?: boolean };
 export type ModFolderCategory = "performance" | "libraries" | "visuals" | "gameplay" | "utilities" | "custom";
 export type ModFolderItem = { id: string; name: string; category: ModFolderCategory; description: string; collapsed: boolean; itemKeys: string[] };
 
@@ -84,4 +84,23 @@ export function getItemSource(item: InstalledContentItem): "modrinth" | "cursefo
   if (item.curseforgeId) return "curseforge";
   if (item.projectId) return /^\d+$/.test(item.projectId) ? "curseforge" : "modrinth";
   return null;
+}
+
+export function normalizeModDepId(raw: string): string {
+  return raw.trim().toLowerCase().replace(/_/g, "-");
+}
+
+const STRICT_LIBRARY_RE = /(?:^|[-_\s])(api|lib|library|cloth[-_]?config|architectury|geckolib|yacl|yet[-_]?another[-_]?config[-_]?lib|owo[-_]?lib|curios|collective|balm|puzzleslib|fzzy[-_]?config|bookshelf|moonlight|selene|resourcefullib|terrablender|citadel|placebo|cyanide|modonomicon|kotlin|forgelin|kff|fabric[-_]?language[-_]?kotlin|cardinal[-_]?components|trinkets|polymer|satin|midnightlib|shedaniel|botarium|athena|ldlib|supermartijn642configlib|supermartijn642corelib|searchables|iceberg|prism)(?:$|[-_\s])/i;
+const NON_LIBRARY_CATS = new Set(["adventure", "cursed", "decoration", "equipment", "food", "magic", "minigame", "mobs", "optimization", "social", "storage", "technology", "worldgen"]);
+
+export function isClearLibraryMod(item: InstalledContentItem): boolean {
+  if (item.type !== "mod") return false;
+  if (item.isLibraryMod) return true;
+  const cats = (item.categories ?? []).map(c => c.toLowerCase());
+  if (cats.includes("library")) {
+    return !cats.some(c => NON_LIBRARY_CATS.has(c));
+  }
+  if (cats.length > 0) return false;
+  const keyText = `${item.modId ?? ""} ${item.slug ?? ""} ${item.name} ${item.fileName.replace(/\.(jar|zip)(\.disabled)?$/i, "")}`;
+  return STRICT_LIBRARY_RE.test(keyText);
 }

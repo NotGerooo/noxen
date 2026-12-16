@@ -66,7 +66,8 @@ import {
   saveModpackMetaMap
 } from "./modpackMetaStore";
 import { loadUiSettings } from "./settingsStore";
-import { bootCache } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, normalizeModFileKey, saveModFoldersMap } from "./modFoldersTypes";
+import { bootCache } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView";
+import { SourceCornerBadge } from "./SourceLogos"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory, isClearLibraryMod, normalizeModDepId,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, normalizeModFileKey, saveModFoldersMap } from "./modFoldersTypes";
 
 export type InstanceLaunchStatus = {
   instanceId: string;
@@ -247,26 +248,7 @@ function getItemSource(item: InstalledContentItem): "modrinth" | "curseforge" | 
   return null;
 }
 
-function SourceCornerBadge({ source }: { source: "modrinth" | "curseforge" }) {
-  return (
-    <span
-      className={`sk-mod-source-badge ${source}`}
-      title={source === "curseforge" ? "Instalado desde CurseForge" : "Instalado desde Modrinth"}
-    >
-      {source === "curseforge" ? (
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M4 7h11.5l3.5-2v4.5c0 2.1-1.6 3.5-3.6 3.5h-1.8l1.6 5H8.8l1.3-5H7.2C5.2 13 4 11.4 4 9.5V7z" />
-        </svg>
-      ) : (
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 2a10 10 0 1 0 10 10" />
-          <path d="M12 6a6 6 0 1 0 6 6" />
-          <path d="M15.5 8.5 19 5" />
-        </svg>
-      )}
-    </span>
-  );
-}
+
 
 export default function InstancesPage({
   selectedName,
@@ -329,7 +311,7 @@ export default function InstancesPage({
   const [folderCategoryDraft, setFolderCategoryDraft] = useState<ModFolderCategory>("performance");
   const [folderDescDraft, setFolderDescDraft] = useState("");
   const [folderTargetKeys, setFolderTargetKeys] = useState<string[]>([]);
-  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<ModFolderItem | null>(null);   const [bulkToggling, setBulkToggling] = useState(false);
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<ModFolderItem | null>(null);   const [bulkToggling, setBulkToggling] = useState(false);   const [depDeletePrompt, setDepDeletePrompt] = useState<{     targets: InstalledContentItem[];     dependents: InstalledContentItem[];     clearBulk: boolean;   } | null>(null);
 
   const [versionModalItem, setVersionModalItem] = useState<InstalledContentItem | null>(null);
   const [itemVersions, setItemVersions] = useState<ModVersion[]>([]);
@@ -1047,14 +1029,23 @@ export default function InstancesPage({
           const shaChanged = !!dm.sha1 && !!existing.sha1 && dm.sha1 !== existing.sha1;
           merged.push({
             ...existing, fileName: dm.file_name, enabled: dm.enabled, sha1: dm.sha1 || existing.sha1,
+            modId: dm.mod_id ?? existing.modId,
+            providesIds: dm.provides_ids && dm.provides_ids.length > 0 ? dm.provides_ids : existing.providesIds,
+            dependsOnIds: dm.depends_on_ids ?? existing.dependsOnIds,
+            isLibraryMod: dm.is_library_mod ?? existing.isLibraryMod,
             versionId: shaChanged ? undefined : existing.versionId,
             gameVersions: shaChanged ? undefined : existing.gameVersions,
             loaders: shaChanged ? undefined : existing.loaders,
+            requiredProjectIds: shaChanged ? undefined : existing.requiredProjectIds,
             iconUrl: forceRefresh ? null : existing.iconUrl
           });
         } else {
           const cleanName = base.replace(/\.(jar|zip)$/i, "");
-          merged.push({ id: `${instId}-${base}`, name: cleanName, author: "Local", versionLabel: "Local", fileName: dm.file_name, enabled: dm.enabled, type: dm.content_type, iconUrl: null, sha1: dm.sha1 });
+          merged.push({
+            id: `${instId}-${base}`, name: cleanName, author: "Local", versionLabel: "Local",
+            fileName: dm.file_name, enabled: dm.enabled, type: dm.content_type, iconUrl: null, sha1: dm.sha1,
+            modId: dm.mod_id ?? null, providesIds: dm.provides_ids ?? [], dependsOnIds: dm.depends_on_ids ?? [], isLibraryMod: !!dm.is_library_mod
+          });
         }
       });
       const prevOrder = new Map<string, number>();
@@ -1071,10 +1062,11 @@ export default function InstancesPage({
         setInstalledByInstance(prev => ({ ...prev, [instId]: merged }));
       }
 
-      const missingIcons = updatedSnapshot.filter(it => !!it.sha1 && (!it.iconUrl || !it.projectId || it.author === "Local" || it.description === "Incluido en el modpack" || !it.slug));
+      const missingIcons = updatedSnapshot.filter(it => !!it.sha1 && (!it.iconUrl || !it.projectId || it.author === "Local" || it.description === "Incluido en el modpack" || !it.slug || it.categories === undefined || it.requiredProjectIds === undefined));
       if (missingIcons.length > 0) {
         const hashes = Array.from(new Set(missingIcons.map(it => it.sha1 as string)));
-        const verByHash: Record<string, { id?: string; project_id?: string; version_number?: string }> = {};
+        const verByHash: Record<string, { id?: string; project_id?: string; version_number?: string; dependencies?: { project_id?: string | null; dependency_type?: string }[] }> = {};
+        let verBatchOk = false;
         for (let i = 0; i < hashes.length; i += 80) {
           const chunk = hashes.slice(i, i + 80);
           const ctrl = new AbortController();
@@ -1087,13 +1079,14 @@ export default function InstancesPage({
               signal: ctrl.signal
             });
             if (resp.ok) {
-              const json = (await resp.json()) as Record<string, { id?: string; project_id?: string; version_number?: string }>;
+              verBatchOk = true;
+              const json = (await resp.json()) as Record<string, { id?: string; project_id?: string; version_number?: string; dependencies?: { project_id?: string | null; dependency_type?: string }[] }>;
               if (json && typeof json === "object") Object.assign(verByHash, json);
             }
           } catch {} finally { window.clearTimeout(tm); }
         }
         const projIds = Array.from(new Set(Object.values(verByHash).map(v => v?.project_id).filter((id): id is string => !!id)));
-        const projById: Record<string, { id: string; slug?: string; title?: string; description?: string; icon_url?: string | null }> = {};
+        const projById: Record<string, { id: string; slug?: string; title?: string; description?: string; icon_url?: string | null; categories?: string[] }> = {};
         for (let i = 0; i < projIds.length; i += 80) {
           const chunk = projIds.slice(i, i + 80);
           const ctrl = new AbortController();
@@ -1101,18 +1094,32 @@ export default function InstancesPage({
           try {
             const resp = await fetch(`https://api.modrinth.com/v2/projects?ids=${encodeURIComponent(JSON.stringify(chunk))}`, { signal: ctrl.signal });
             if (resp.ok) {
-              const arr = (await resp.json()) as Array<{ id?: string; slug?: string; title?: string; description?: string; icon_url?: string | null }>;
+              const arr = (await resp.json()) as Array<{ id?: string; slug?: string; title?: string; description?: string; icon_url?: string | null; categories?: string[]; additional_categories?: string[] }>;
               if (Array.isArray(arr)) {
-                arr.forEach(p => { if (p?.id) projById[p.id] = { id: p.id, slug: p.slug, title: p.title, description: p.description, icon_url: p.icon_url }; });
+                arr.forEach(p => {
+                  if (p?.id) {
+                    const cats = Array.from(new Set([...(p.categories ?? []), ...(p.additional_categories ?? [])]));
+                    projById[p.id] = { id: p.id, slug: p.slug, title: p.title, description: p.description, icon_url: p.icon_url, categories: cats };
+                  }
+                });
               }
             }
           } catch {} finally { window.clearTimeout(tm); }
         }
-        if (Object.keys(projById).length > 0 || Object.keys(verByHash).length > 0) {
+        if (verBatchOk || Object.keys(projById).length > 0 || Object.keys(verByHash).length > 0) {
+          const queriedHashes = new Set(hashes);
           updatedSnapshot = updatedSnapshot.map(it => {
             const v = it.sha1 ? verByHash[it.sha1] : undefined;
-            if (!v) return it;
+            if (!v) {
+              if (verBatchOk && it.sha1 && queriedHashes.has(it.sha1)) {
+                return { ...it, categories: it.categories ?? [], requiredProjectIds: it.requiredProjectIds ?? [] };
+              }
+              return it;
+            }
             const p = v.project_id ? projById[v.project_id] : undefined;
+            const reqPids = Array.isArray(v.dependencies)
+              ? v.dependencies.filter(d => d?.dependency_type === "required" && typeof d.project_id === "string" && d.project_id).map(d => d.project_id as string)
+              : it.requiredProjectIds;
             return {
               ...it,
               projectId: it.projectId || v.project_id,
@@ -1122,7 +1129,9 @@ export default function InstancesPage({
               name: (it.author === "Local" || it.name === it.fileName.replace(/\.(jar|zip)(\.disabled)?$/i, "")) && p?.title ? p.title : it.name,
               description: (!it.description || it.description === "Incluido en el modpack") && p?.description ? p.description : it.description,
               iconUrl: it.iconUrl || p?.icon_url || null,
-              source: it.source || ("modrinth" as const)
+              source: it.source || ("modrinth" as const),
+              categories: p?.categories ?? it.categories ?? [],
+              requiredProjectIds: reqPids ?? []
             };
           });
           setInstalledByInstance(prev => ({ ...prev, [instId]: updatedSnapshot }));
@@ -1784,6 +1793,68 @@ export default function InstancesPage({
     }));
   };
 
+  const modDepAnalysis = useMemo(() => {
+    const list = (activeInstanceId ? installedByInstance[activeInstanceId] ?? [] : []).filter(it => it.type === "mod");
+    const byProvidedId = new Map<string, InstalledContentItem[]>();
+    const byProjectId = new Map<string, InstalledContentItem[]>();
+    const addMap = (map: Map<string, InstalledContentItem[]>, key: string, item: InstalledContentItem) => {
+      if (!key) return;
+      const arr = map.get(key) ?? [];
+      if (!arr.some(x => x.id === item.id)) arr.push(item);
+      map.set(key, arr);
+    };
+    for (const m of list) {
+      if (m.modId) addMap(byProvidedId, normalizeModDepId(m.modId), m);
+      (m.providesIds ?? []).forEach(pid => addMap(byProvidedId, normalizeModDepId(pid), m));
+      if (m.projectId) addMap(byProjectId, m.projectId.toLowerCase(), m);
+    }
+    const dependentsByItemId = new Map<string, InstalledContentItem[]>();
+    for (const consumer of list) {
+      const addConsumer = (provider: InstalledContentItem) => {
+        if (provider.id === consumer.id) return;
+        const arr = dependentsByItemId.get(provider.id) ?? [];
+        if (!arr.some(x => x.id === consumer.id)) arr.push(consumer);
+        dependentsByItemId.set(provider.id, arr);
+      };
+      (consumer.dependsOnIds ?? []).forEach(depId => {
+        const providers = byProvidedId.get(normalizeModDepId(depId));
+        if (providers) providers.forEach(addConsumer);
+      });
+      (consumer.requiredProjectIds ?? []).forEach(reqPid => {
+        const providers = byProjectId.get(reqPid.toLowerCase());
+        if (providers) providers.forEach(addConsumer);
+      });
+    }
+    const unusedLibMap: Record<string, boolean> = {};
+    for (const m of list) {
+      if (!m.enabled || !isClearLibraryMod(m)) continue;
+      const deps = dependentsByItemId.get(m.id) ?? [];
+      const activeDeps = deps.filter(d => d.enabled);
+      if (activeDeps.length === 0) unusedLibMap[m.id] = true;
+    }
+    return { dependentsByItemId, unusedLibMap };
+  }, [activeInstanceId, installedByInstance]);
+
+  const requestRemoveInstalledItems = (targets: InstalledContentItem[], clearBulk = false) => {
+    if (targets.length === 0) return;
+    const targetIds = new Set(targets.map(t => t.id));
+    const depSet = new Map<string, InstalledContentItem>();
+    for (const t of targets) {
+      if (t.type !== "mod") continue;
+      const deps = modDepAnalysis.dependentsByItemId.get(t.id) ?? [];
+      for (const d of deps) {
+        if (!targetIds.has(d.id)) depSet.set(d.id, d);
+      }
+    }
+    const dependents = Array.from(depSet.values());
+    if (dependents.length > 0) {
+      setDepDeletePrompt({ targets, dependents, clearBulk });
+      return;
+    }
+    targets.forEach(t => void removeInstalledItem(t));
+    if (clearBulk) { setSelectedItemIds([]); setSelectMode(false); }
+  };
+
   const currentFolderScopeKey = activeInstance ? `${activeInstance.id}::${contentTypeFilter}` : "";
 
   const updateFoldersForCurrentScope = (updater: (prev: ModFolderItem[]) => ModFolderItem[]) => {
@@ -2139,8 +2210,8 @@ export default function InstancesPage({
     });
   };
 
-  const itemRowHandlersRef = useRef({ applyUpdate: applySingleUpdate, openVersion: openChangeModVersion, openExternal: handleOpenModExternalPage, toggleEnabled: toggleInstalledItem, removeItem: removeInstalledItem, moveInFolder: moveItemInFolder, removeFromFolder: removeItemFromFolder });
-  itemRowHandlersRef.current = { applyUpdate: applySingleUpdate, openVersion: openChangeModVersion, openExternal: handleOpenModExternalPage, toggleEnabled: toggleInstalledItem, removeItem: removeInstalledItem, moveInFolder: moveItemInFolder, removeFromFolder: removeItemFromFolder };
+  const itemRowHandlersRef = useRef({ applyUpdate: applySingleUpdate, openVersion: openChangeModVersion, openExternal: handleOpenModExternalPage, toggleEnabled: toggleInstalledItem, removeItem: (item: InstalledContentItem) => requestRemoveInstalledItems([item], false), moveInFolder: moveItemInFolder, removeFromFolder: removeItemFromFolder });
+  itemRowHandlersRef.current = { applyUpdate: applySingleUpdate, openVersion: openChangeModVersion, openExternal: handleOpenModExternalPage, toggleEnabled: toggleInstalledItem, removeItem: (item: InstalledContentItem) => requestRemoveInstalledItems([item], false), moveInFolder: moveItemInFolder, removeFromFolder: removeItemFromFolder };
   const stableToggleSelect = useCallback((itemId: string) => { setSelectedItemIds(old => old.includes(itemId) ? old.filter(x => x !== itemId) : [...old, itemId]); }, []);
   const stableApplyUpdate = useCallback((item: InstalledContentItem, upd: AvailableUpdate) => { void itemRowHandlersRef.current.applyUpdate(item, upd); }, []);
   const stableOpenVersion = useCallback((item: InstalledContentItem) => { void itemRowHandlersRef.current.openVersion(item); }, []);
@@ -2889,9 +2960,7 @@ export default function InstancesPage({
                     disabled={selectedItemIds.length === 0}
                     onClick={() => {
                       const targets = items.filter(it => selectedItemIds.includes(it.id));
-                      targets.forEach(t => void removeInstalledItem(t));
-                      setSelectedItemIds([]);
-                      setSelectMode(false);
+                      requestRemoveInstalledItems(targets, true);
                     }}
                   >
                     <Trash2 size={13} /> Eliminar ({selectedItemIds.length})
@@ -2945,7 +3014,8 @@ export default function InstancesPage({
               </div>
             )}
 
-            <div className="sk-mod-list">               {filteredItems.length > 0 ? (                 <ModFoldersSection                   activeInstance={activeInstance}                   isModpackInst={isModpackInst}                   filteredItems={filteredItems}                   folderList={modFoldersMap[currentFolderScopeKey] ?? []}                   contentSearch={contentSearch}                   selectMode={selectMode}                   selectedItemIds={selectedItemIds}                   updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
+            <div className="sk-mod-list">               {filteredItems.length > 0 ? (                 <ModFoldersSection                   activeInstance={activeInstance}                   isModpackInst={isModpackInst}                   filteredItems={filteredItems}                   folderList={modFoldersMap[currentFolderScopeKey] ?? []}                   contentSearch={contentSearch}                   selectMode={selectMode}                   selectedItemIds={selectedItemIds}                   unusedLibraryMap={modDepAnalysis.unusedLibMap}
+                  updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
           <KeybindsPanel instance={activeInstance} onToast={onToast} />
         )}
 
@@ -2955,6 +3025,103 @@ export default function InstancesPage({
             tab={instanceTab}
             onToast={onToast}
           />
+        )}
+
+        {depDeletePrompt && (
+          <div className="sk-modal-backdrop" onClick={() => setDepDeletePrompt(null)}>
+            <div className="sk-pick-modal" onClick={e => e.stopPropagation()}>
+              <div className="sk-pick-head">
+                <div className="sk-pick-title-wrap">
+                  <div className="sk-pick-mod-icon-wrap">
+                    <div className="sk-pick-mod-icon">
+                      {depDeletePrompt.targets[0]?.iconUrl ? (
+                        <img src={depDeletePrompt.targets[0].iconUrl} alt={depDeletePrompt.targets[0].name} />
+                      ) : (
+                        <Package size={20} />
+                      )}
+                    </div>
+                    {(() => {
+                      const first = depDeletePrompt.targets[0];
+                      const depSrc = first ? getItemSource(first) : null;
+                      return depSrc ? <SourceCornerBadge source={depSrc} /> : null;
+                    })()}
+                  </div>
+                  <div>
+                    <h2>
+                      {depDeletePrompt.targets.length === 1
+                        ? `¿Eliminar ${depDeletePrompt.targets[0].name}?`
+                        : `¿Eliminar ${depDeletePrompt.targets.length} mods seleccionados?`}
+                    </h2>
+                    <p>
+                      Este mod es una dependencia necesaria · {activeInstance.loader} {activeInstance.version}
+                    </p>
+                  </div>
+                </div>
+                <button type="button" className="sk-modal-close" onClick={() => setDepDeletePrompt(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="sk-modal-incompat-alert">
+                <TriangleAlert size={15} />
+                <span>
+                  <strong>
+                    {depDeletePrompt.targets.length === 1
+                      ? depDeletePrompt.targets[0].name
+                      : `${depDeletePrompt.targets.length} elementos seleccionados`}
+                  </strong>{" "}es necesario para{" "}
+                  {depDeletePrompt.dependents.length === 1 ? (
+                    <strong>{depDeletePrompt.dependents[0].name}</strong>
+                  ) : (
+                    <>
+                      <strong>{depDeletePrompt.dependents.length} mods</strong> ({" "}
+                      {depDeletePrompt.dependents.slice(0, 3).map(d => d.name).join(", ")}
+                      {depDeletePrompt.dependents.length > 3 ? ` y ${depDeletePrompt.dependents.length - 3} más` : ""})
+                    </>
+                  )}. Si lo eliminas, esos mods podrían fallar o impedir que el juego inicie. ¿Seguro que lo quieres eliminar?
+                </span>
+              </div>
+
+              <div className="sk-pick-list">
+                {depDeletePrompt.dependents.map(dep => (
+                  <div key={dep.id} className="sk-pick-row sk-dep-req-row">
+                    <div className="sk-pick-row-left">
+                      <div className="sk-pick-inst-icon" style={{ background: "var(--nx-surface)", borderRadius: 9 }}>
+                        {dep.iconUrl ? <img src={dep.iconUrl} alt={dep.name} /> : <Package size={16} />}
+                      </div>
+                      <div className="sk-pick-inst-info">
+                        <strong>{dep.name}</strong>
+                        <span>
+                          {dep.versionLabel} · {dep.fileName}
+                          {!dep.enabled ? " (desactivado)" : ""}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="sk-dep-req-badge">Requiere este mod</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="sk-dep-modal-foot">
+                <button type="button" className="sk-btn-secondary" onClick={() => setDepDeletePrompt(null)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="sk-dep-danger-confirm"
+                  onClick={() => {
+                    const { targets, clearBulk } = depDeletePrompt;
+                    setDepDeletePrompt(null);
+                    targets.forEach(t => void removeInstalledItem(t));
+                    if (clearBulk) { setSelectedItemIds([]); setSelectMode(false); }
+                    onToast?.(targets.length === 1 ? `${targets[0].name} eliminado` : `${targets.length} elementos eliminados`);
+                  }}
+                >
+                  Eliminar de todos modos
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {versionModalItem && (
