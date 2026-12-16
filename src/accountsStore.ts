@@ -19,6 +19,37 @@ export interface AccountsState {
 }
 
 const STORAGE_KEY = "noxen-accounts-v1";
+let memoryState: AccountsState | null = null;
+let accountsHydrated = false;
+let accountsUserModified = false;
+let hydrateAccountsPromise: Promise<AccountsState> | null = null;
+
+export function isAccountsHydrated(): boolean { return accountsHydrated; }
+
+function readLocalStorageAccounts(): AccountsState | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AccountsState;
+      if (Array.isArray(parsed.accounts) && parsed.accounts.length > 0) return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function writeLocalStorageAccounts(state: AccountsState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    try {
+      localStorage.removeItem("noxen-mc-iso-cache-v1");
+      localStorage.removeItem("noxen-official-textures-v2");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+  }
+  const active = state.accounts.find(a => a.id === state.activeAccountId) ?? state.accounts[0];
+  if (active) { try { localStorage.setItem("noxen-username", active.username); } catch {} }
+}
 
 export function extractHeadFromSkin(skinDataUrl: string): Promise<string> {
   return new Promise(resolve => {
@@ -52,56 +83,62 @@ function buildInitialHeadSync(skinDataUrl: string): string {
 }
 
 export function loadAccountsState(): AccountsState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as AccountsState;
-      if (Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Crea cuenta inicial
-  }
-
-  const savedName = localStorage.getItem("noxen-username") || "Player";
+  if (memoryState) return memoryState;
+  const fromLs = readLocalStorageAccounts();
+  if (fromLs) { memoryState = fromLs; return fromLs; }
+  let savedName = "Player";
+  try { savedName = localStorage.getItem("noxen-username") || "Player"; } catch {}
   const steveSkin = buildFallbackSteveDataUrl();
-  const initialAccount: MinecraftAccount = {
-    id: "default-account",
-    username: savedName,
-    type: "offline",
-    skinDataUrl: steveSkin,
-    headDataUrl: buildInitialHeadSync(steveSkin),
-    model: "default",
-    capeId: null,
-    capeDataUrl: null,
-    createdAt: Date.now()
+  const initial: AccountsState = {
+    activeAccountId: "default-account",
+    accounts: [{
+      id: "default-account", username: savedName, type: "offline",
+      skinDataUrl: steveSkin, headDataUrl: buildInitialHeadSync(steveSkin),
+      model: "default", capeId: null, capeDataUrl: null, createdAt: Date.now()
+    }]
   };
-
-  const state: AccountsState = {
-    activeAccountId: initialAccount.id,
-    accounts: [initialAccount]
-  };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  return state;
+  memoryState = initial;
+  return initial;
 }
 
 export function saveAccountsState(state: AccountsState): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    try {
-      localStorage.removeItem("noxen-mc-iso-cache-v1");
-      localStorage.removeItem("noxen-official-textures-v2");
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {}
-  }
-  const active =
-    state.accounts.find(a => a.id === state.activeAccountId) ?? state.accounts[0];
-  if (active) {
-    try { localStorage.setItem("noxen-username", active.username); } catch {}
+  memoryState = state;
+  accountsUserModified = true;
+  writeLocalStorageAccounts(state);
+  if (accountsHydrated) {
+    void invoke("save_accounts_store", { dataJson: JSON.stringify(state) }).catch(() => {});
   }
   window.dispatchEvent(new CustomEvent("noxen-accounts-updated"));
+}
+
+export async function hydrateAccountsFromDisk(): Promise<AccountsState> {
+  if (accountsHydrated && memoryState) return memoryState;
+  if (hydrateAccountsPromise) return hydrateAccountsPromise;
+  hydrateAccountsPromise = (async () => {
+    try {
+      const raw = await invoke<string>("load_accounts_store");
+      if (raw && raw.trim() !== "") {
+        const parsed = JSON.parse(raw) as AccountsState;
+        if (Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
+          const finalState = (accountsUserModified && memoryState) ? memoryState : parsed;
+          memoryState = finalState;
+          accountsHydrated = true;
+          writeLocalStorageAccounts(finalState);
+          if (accountsUserModified) { void invoke("save_accounts_store", { dataJson: JSON.stringify(finalState) }).catch(() => {}); }
+          window.dispatchEvent(new CustomEvent("noxen-accounts-updated"));
+          return finalState;
+        }
+      }
+    } catch {}
+    const fallback = (accountsUserModified && memoryState) ? memoryState : (readLocalStorageAccounts() ?? loadAccountsState());
+    memoryState = fallback;
+    accountsHydrated = true;
+    writeLocalStorageAccounts(fallback);
+    void invoke("save_accounts_store", { dataJson: JSON.stringify(fallback) }).catch(() => {});
+    window.dispatchEvent(new CustomEvent("noxen-accounts-updated"));
+    return fallback;
+  })().finally(() => { hydrateAccountsPromise = null; });
+  return hydrateAccountsPromise;
 }
 
 export function getActiveAccount(state: AccountsState): MinecraftAccount {

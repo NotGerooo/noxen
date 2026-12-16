@@ -1,3 +1,4 @@
+import { hydrateModpackMetaFromDisk } from "./modpackMetaStore";
 import { invoke } from "@tauri-apps/api/core";
 import type { InstalledContentItem } from "./InstanceContentBrowser";
 import type { InstanceItem, MinecraftVersion } from "./InstanceSettingsModal";
@@ -274,7 +275,7 @@ export async function runBootPreload(opts: {
     const primary = instances.find(i => i.name === opts.selectedName) ?? instances[0];
     let isPrimaryModpack = primary ? (primary.id.startsWith("mp-") || primary.id.startsWith("cf-")) : false;
     try {
-      const mpMap = JSON.parse(localStorage.getItem("noxen-instance-modpack-v1") || "{}");
+      const mpMap = await hydrateModpackMetaFromDisk();
       if (primary && mpMap[primary.id]) isPrimaryModpack = true;
     } catch {}
     if (primary && !isPrimaryModpack && primary.loader.toLowerCase() !== "vanilla") {

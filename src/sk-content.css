@@ -196,6 +196,9 @@
   padding: 0;
   color: inherit;
   cursor: pointer;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 230px;
   transition: border-color 0.16s ease, transform 0.16s ease, background 0.16s ease;
 }
 
@@ -427,6 +430,7 @@
   align-items: center;
   padding: 12px 14px;
   gap: 14px;
+  contain-intrinsic-size: 0 82px;
 }
 
 .sk-browser-grid.list .sk-browser-banner {
@@ -876,7 +880,7 @@ html[data-sk-theme="light"] .sk-source-switch button.active { background: #fffff
 html[data-sk-theme="light"] .sk-filter-pill { background: rgba(15, 23, 42, 0.05); border-color: rgba(15, 23, 42, 0.1); color: #334155; }
 html[data-sk-theme="light"] .sk-filter-pill:hover { background: rgba(15, 23, 42, 0.09); border-color: rgba(15, 23, 42, 0.2); color: #11131a; }
 html[data-sk-theme="light"] .sk-filter-pill.active { background: var(--nx-accent); border-color: var(--nx-accent); color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.24); }
-html[data-sk-theme="light"] .sk-browser-card { background: rgba(255, 255, 255, 0.80) !important; backdrop-filter: blur(12px); border-color: rgba(15, 23, 42, 0.1); }
+html[data-sk-theme="light"] .sk-browser-card { background: rgba(255, 255, 255, 0.86) !important; border-color: rgba(15, 23, 42, 0.1); }
 html[data-sk-theme="light"] .sk-browser-card:hover { background: rgba(255, 255, 255, 0.96) !important; }
 html[data-sk-theme="light"] .sk-browser-banner { background: linear-gradient(135deg, #e2e8f0, #f1f5f9); }
 html[data-sk-theme="light"] .sk-browser-banner::after { background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 20%, rgba(255, 255, 255, 0.94) 100%); }

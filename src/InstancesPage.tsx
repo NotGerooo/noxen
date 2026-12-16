@@ -60,23 +60,18 @@ import InstanceTabsContent from "./InstanceTabsContent";
 import KeybindsPanel from "./KeybindsPanel";
 import {
   getPresetMeta,
+  hydrateCustomIconsFromDisk,
   loadCustomIcons,
   saveInstanceCustomIcon
 } from "./instanceIcons";
+import {
+  type InstanceModpackMeta,
+  hydrateModpackMetaFromDisk,
+  loadModpackMetaMap,
+  saveModpackMetaMap
+} from "./modpackMetaStore";
 import { loadUiSettings } from "./settingsStore";
 import { bootCache } from "./preloadCache";
-
-type InstanceModpackMeta = {
-  source: "modrinth" | "curseforge";
-  projectId: string;
-  versionId: string;
-  versionNumber: string;
-  mcVersion: string;
-  loader: string;
-  title: string;
-  datePublished?: string;
-  iconUrl?: string | null;
-};
 
 type ModpackUpdateInfo = {
   source: "modrinth" | "curseforge";
@@ -347,22 +342,6 @@ function normalizeMatchKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-const MODPACK_META_KEY = "noxen-instance-modpack-v1";
-
-function loadModpackMetaMap(): Record<string, InstanceModpackMeta> {
-  try {
-    return JSON.parse(localStorage.getItem(MODPACK_META_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveModpackMetaMap(map: Record<string, InstanceModpackMeta>): void {
-  try {
-    localStorage.setItem(MODPACK_META_KEY, JSON.stringify(map));
-  } catch {}
-}
-
 function isManagedModpackInstance(inst: InstanceItem, map: Record<string, InstanceModpackMeta>): boolean {
   return !!map[inst.id] || inst.id.startsWith("mp-") || inst.id.startsWith("cf-");
 }
@@ -494,9 +473,18 @@ export default function InstancesPage({
   const checkSeqRef = useRef(0);
   const activeInstanceIdRef = useRef<string | null>(activeInstanceId);
   activeInstanceIdRef.current = activeInstanceId;
+  const tabsHydratedRef = useRef(false);
+  const tabPrefsUserEditedRef = useRef(false);
+  const applyTabPrefs = (nextOrUpdater: TabPrefs | ((prev: TabPrefs) => TabPrefs)) => {
+    tabPrefsUserEditedRef.current = true;
+    setTabPrefs(nextOrUpdater);
+  };
 
   useEffect(() => {
-    localStorage.setItem("noxen-instance-tabs", JSON.stringify(tabPrefs));
+    try { localStorage.setItem("noxen-instance-tabs", JSON.stringify(tabPrefs)); } catch {}
+    if (tabsHydratedRef.current || tabPrefsUserEditedRef.current) {
+      void invoke("save_instance_tabs", { dataJson: JSON.stringify(tabPrefs) }).catch(() => {});
+    }
   }, [tabPrefs]);
 
   useEffect(() => {
@@ -541,7 +529,7 @@ export default function InstancesPage({
   }, [draggedTab]);
 
   const moveTabStep = (id: InstanceTabId, delta: -1 | 1) => {
-    setTabPrefs(prev => {
+    applyTabPrefs(prev => {
       const order = [...prev.order];
       const idx = order.indexOf(id);
       const nextIdx = idx + delta;
@@ -603,9 +591,22 @@ export default function InstancesPage({
       const targetId = detailId || activeInstanceIdRef.current;
       if (targetId) void syncAndEnrichMods(targetId, false);
     };
+    const onModpackMetaUpdated = () => setModpackMetaMap(loadModpackMetaMap());
     window.addEventListener("noxen-content-updated", onContentUpdated);
-    return () => window.removeEventListener("noxen-content-updated", onContentUpdated);
+    window.addEventListener("noxen-modpack-meta-updated", onModpackMetaUpdated);
+    return () => {
+      window.removeEventListener("noxen-content-updated", onContentUpdated);
+      window.removeEventListener("noxen-modpack-meta-updated", onModpackMetaUpdated);
+    };
   }, []);
+
+  const refreshInstancesPlaytimeOnly = async () => {
+    try {
+      const data = await invoke<InstanceItem[]>("load_instances");
+      setInstances(data);
+      setLoaded(true);
+    } catch {}
+  };
 
   const refreshLibraryFromDisk = async (silent = true) => {
     try {
@@ -615,9 +616,7 @@ export default function InstancesPage({
       ]);
       const currentIcons = loadCustomIcons();
       Object.entries(diskIcons).forEach(([id, url]) => {
-        if (url && !currentIcons[id]) {
-          saveInstanceCustomIcon(id, url);
-        }
+        if (url && !currentIcons[id]) saveInstanceCustomIcon(id, url);
       });
       data.forEach(inst => {
         if (inst.id !== "default" && currentIcons[inst.id] && !diskIcons[inst.id]) {
@@ -634,26 +633,51 @@ export default function InstancesPage({
   };
 
   useEffect(() => {
-    void invoke<string>("load_mod_folders")
-      .then(raw => {
-        if (!raw || raw.trim() === "{}" || raw.trim() === "") return;
+    void invoke<string>("load_mod_folders").then(raw => {
+      if (!raw || raw.trim() === "{}" || raw.trim() === "") {
+        const lsFolders = loadModFoldersMap();
+        if (Object.keys(lsFolders).length > 0) saveModFoldersMap(lsFolders);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        setModFoldersMap(prev => {
+          const merged = { ...prev, ...parsed };
+          try { localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      }
+    }).catch(() => {});
+    void invoke<string>("load_instance_tabs").then(raw => {
+      if (tabPrefsUserEditedRef.current) { tabsHydratedRef.current = true; return; }
+      if (raw && raw.trim() !== "") {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          setModFoldersMap(prev => {
-            const merged = { ...prev, ...parsed };
-            try { localStorage.setItem(MOD_FOLDERS_STORAGE_KEY, JSON.stringify(merged)); } catch {}
-            return merged;
-          });
+          const hydrated: TabPrefs = {
+            order: Array.isArray(parsed.order) && parsed.order.length === 5 ? parsed.order : DEFAULT_ORDER,
+            visible: { ...DEFAULT_TAB_PREFS.visible, ...(parsed.visible || {}) },
+            favorite: parsed.favorite || "Contenido"
+          };
+          tabsHydratedRef.current = true;
+          setTabPrefs(hydrated);
+          try { localStorage.setItem("noxen-instance-tabs", JSON.stringify(hydrated)); } catch {}
+          return;
         }
-      })
-      .catch(() => {});
+      }
+      tabsHydratedRef.current = true;
+      const lsTabs = localStorage.getItem("noxen-instance-tabs");
+      if (lsTabs) void invoke("save_instance_tabs", { dataJson: lsTabs }).catch(() => {});
+    }).catch(() => { tabsHydratedRef.current = true; });
+    void hydrateCustomIconsFromDisk().then(icons => setCustomIcons(icons));
+    void hydrateModpackMetaFromDisk().then(mp => setModpackMetaMap(mp));
     void refreshLibraryFromDisk(true);
     const onFocus = () => { void refreshLibraryFromDisk(true); };
+    const onPlaytime = () => { void refreshInstancesPlaytimeOnly(); };
     window.addEventListener("focus", onFocus);
-    window.addEventListener("noxen-playtime-updated", onFocus);
+    window.addEventListener("noxen-playtime-updated", onPlaytime);
     return () => {
       window.removeEventListener("focus", onFocus);
-      window.removeEventListener("noxen-playtime-updated", onFocus);
+      window.removeEventListener("noxen-playtime-updated", onPlaytime);
     };
   }, []);
 
@@ -2058,7 +2082,7 @@ export default function InstancesPage({
 
   const reorderTab = (fromTab: InstanceTabId, toTab: InstanceTabId) => {
     if (fromTab === toTab) return;
-    setTabPrefs(prev => {
+    applyTabPrefs(prev => {
       const next = [...prev.order];
       const fromIdx = next.indexOf(fromTab);
       const toIdx = next.indexOf(toTab);
@@ -2451,7 +2475,7 @@ export default function InstancesPage({
                       <button
                         type="button"
                         className="sk-action-icon"
-                        onClick={() => setTabPrefs(p => ({ ...p, favorite: id }))}
+                        onClick={() => applyTabPrefs(p => ({ ...p, favorite: id }))}
                         title="Pestaña predeterminada"
                       >
                         <Star
@@ -2465,7 +2489,7 @@ export default function InstancesPage({
                         className="sk-action-icon"
                         disabled={id === "Contenido"}
                         onClick={() =>
-                          setTabPrefs(p => ({
+                          applyTabPrefs(p => ({
                             ...p,
                             visible: { ...p.visible, [id]: !p.visible[id] }
                           }))
@@ -2483,7 +2507,7 @@ export default function InstancesPage({
                 <button
                   type="button"
                   className="sk-tabs-reset-btn"
-                  onClick={() => setTabPrefs(DEFAULT_TAB_PREFS)}
+                  onClick={() => applyTabPrefs(DEFAULT_TAB_PREFS)}
                 >
                   <RotateCcw size={12} /> Restaurar predeterminados
                 </button>

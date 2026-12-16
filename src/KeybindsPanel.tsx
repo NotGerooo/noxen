@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -348,9 +348,12 @@ function loadSavedCombos(): ComboPreset[] {
   try {
     const raw = JSON.parse(localStorage.getItem(COMBO_STORAGE_KEY) || "[]");
     return Array.isArray(raw) ? raw : [];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
+}
+
+function persistSavedCombos(list: ComboPreset[]): void {
+  try { localStorage.setItem(COMBO_STORAGE_KEY, JSON.stringify(list)); } catch {}
+  void invoke("save_keybind_combos", { dataJson: JSON.stringify(list) }).catch(() => {});
 }
 
 export default function KeybindsPanel({
@@ -377,6 +380,27 @@ export default function KeybindsPanel({
   const [comboKeyCode, setComboKeyCode] = useState<string>("key.keyboard.r");
   const [customCombos, setCustomCombos] = useState<ComboPreset[]>(() => loadSavedCombos());
   const [newComboName, setNewComboName] = useState("");
+  const combosDirtyRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<string>("load_keybind_combos").then(raw => {
+      if (!active || combosDirtyRef.current) return;
+      if (raw && raw.trim() !== "") {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setCustomCombos(parsed);
+          try { localStorage.setItem(COMBO_STORAGE_KEY, JSON.stringify(parsed)); } catch {}
+          return;
+        }
+      }
+      const lsCombos = loadSavedCombos();
+      if (lsCombos.length > 0) {
+        void invoke("save_keybind_combos", { dataJson: JSON.stringify(lsCombos) }).catch(() => {});
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const loadKeybinds = async () => {
     setLoading(true);
@@ -526,17 +550,19 @@ export default function KeybindsPanel({
       custom: true,
       bindings: { ...bindings }
     };
+    combosDirtyRef.current = true;
     const nextList = [created, ...customCombos];
     setCustomCombos(nextList);
-    localStorage.setItem(COMBO_STORAGE_KEY, JSON.stringify(nextList));
+    persistSavedCombos(nextList);
     setNewComboName("");
     onToast?.(`Combinación "${clean}" guardada`);
   };
 
   const deleteCustomCombo = (id: string) => {
+    combosDirtyRef.current = true;
     const nextList = customCombos.filter(c => c.id !== id);
     setCustomCombos(nextList);
-    localStorage.setItem(COMBO_STORAGE_KEY, JSON.stringify(nextList));
+    persistSavedCombos(nextList);
   };
 
   const activeModifiersList = useMemo(() => {

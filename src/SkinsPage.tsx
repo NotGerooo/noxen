@@ -26,6 +26,7 @@ import {
   extractHeadFromSkin,
   getActiveAccount,
   loadAccountsState,
+  hydrateAccountsFromDisk,
   saveAccountsState,
   syncAccountToDisk
 } from "./accountsStore";
@@ -60,6 +61,12 @@ export default function SkinsPage({
   const [subTab, setSubTab] = useState<"skins" | "accounts">(initialTab);
   const [accountsState, setAccountsState] = useState<AccountsState>(loadAccountsState);
   const activeAccount = getActiveAccount(accountsState);
+  useEffect(() => {
+    const sync = () => setAccountsState(loadAccountsState());
+    window.addEventListener("noxen-accounts-updated", sync);
+    void hydrateAccountsFromDisk().then(sync);
+    return () => window.removeEventListener("noxen-accounts-updated", sync);
+  }, []);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<SkinViewer | null>(null);

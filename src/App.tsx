@@ -39,8 +39,9 @@ import ModsPage from "./ModsPage";
 import SettingsModal from "./SettingsModal";
 import UpdateModal, { AppUpdateInfo } from "./UpdateModal";
 import SkinsPage from "./SkinsPage";
-import { extractHeadFromSkin, getActiveAccount, loadAccountsState, saveAccountsState } from "./accountsStore";
-import { getPresetMeta, loadCustomIcons, saveInstanceCustomIcon } from "./instanceIcons";
+import { extractHeadFromSkin, getActiveAccount, hydrateAccountsFromDisk, isAccountsHydrated, loadAccountsState, saveAccountsState } from "./accountsStore";
+import { getPresetMeta, hydrateCustomIconsFromDisk, loadCustomIcons, saveInstanceCustomIcon } from "./instanceIcons";
+import { hydrateModpackMetaFromDisk } from "./modpackMetaStore";
 import { applyAppearanceToDom, loadUiSettings } from "./settingsStore";
 import { APP_VERSION } from "./appVersion";
 
@@ -139,6 +140,7 @@ function App() {
   const [version, setVersion] = useState("");
   const [selectedLoader, setSelectedLoader] = useState("Fabric");
   const [accountsState, setAccountsState] = useState(loadAccountsState);
+  const [accountsHydrated, setAccountsHydrated] = useState(() => isAccountsHydrated());
   const activeAccount = getActiveAccount(accountsState);
   const [skinsInitialTab, setSkinsInitialTab] = useState<"skins" | "accounts">("skins");
   const username = activeAccount.username;
@@ -168,6 +170,9 @@ function App() {
     invoke<InstanceSummary[]>("load_instances")
       .then(setInstances)
       .catch(() => {});
+  };
+
+  const refreshFolderIcons = () => {
     invoke<Record<string, string>>("get_instance_folder_icons")
       .then(diskIcons => {
         const current = loadCustomIcons();
@@ -186,6 +191,9 @@ function App() {
 
   useEffect(() => {
     refreshPlaytimeAndInstances();
+    void hydrateAccountsFromDisk().then(() => { if (active) { setAccountsState(loadAccountsState()); setAccountsHydrated(true); } });
+    void hydrateCustomIconsFromDisk().then(icons => { if (active) { setCustomIcons(icons); refreshFolderIcons(); } });
+    void hydrateModpackMetaFromDisk();
     let active = true;
     const unlisteners: (() => void)[] = [];
     void listen<{ instanceId: string }>("minecraft-running", event => {
@@ -386,13 +394,13 @@ function App() {
   };
 
   useEffect(() => {
-    const syncAccounts = () => setAccountsState(loadAccountsState());
+    const syncAccounts = () => { setAccountsState(loadAccountsState()); setAccountsHydrated(isAccountsHydrated()); };
     window.addEventListener("noxen-accounts-updated", syncAccounts);
     return () => window.removeEventListener("noxen-accounts-updated", syncAccounts);
   }, []);
 
   useEffect(() => {
-    if (!activeAccount.skinDataUrl) return;
+    if (!activeAccount.skinDataUrl || !accountsHydrated) return;
     extractHeadFromSkin(activeAccount.skinDataUrl).then(head => {
       if (head && head !== activeAccount.headDataUrl) {
         const st = loadAccountsState();
@@ -404,7 +412,7 @@ function App() {
         });
       }
     });
-  }, [activeAccount.id, activeAccount.skinDataUrl]);
+  }, [activeAccount.id, activeAccount.skinDataUrl, accountsHydrated]);
 
   useEffect(() => {
     const syncIcons = () => setCustomIcons(loadCustomIcons());
@@ -848,6 +856,7 @@ function App() {
               onToast={msg => showToast(msg)}
               onInstancesUpdated={() => {
                 refreshPlaytimeAndInstances();
+                refreshFolderIcons();
               }}
             />
           </div>

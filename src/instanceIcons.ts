@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 export interface IconPreset {
   id: string;
   label: string;
@@ -296,13 +298,23 @@ export const INSTANCE_ICON_PRESETS: IconPreset[] = PRESET_DEFS.map(d => ({
 }));
 
 const CUSTOM_ICONS_KEY = "noxen-instance-custom-icons-v1";
+let customIconsCache: Record<string, string> | null = null;
+let iconsHydrated = false;
+let hydrateIconsPromise: Promise<Record<string, string>> | null = null;
+const pendingIconEdits: Record<string, string | null> = {};
+
+function readLocalStorageIcons(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CUSTOM_ICONS_KEY) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
 
 export function loadCustomIcons(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(CUSTOM_ICONS_KEY) || "{}");
-  } catch {
-    return {};
-  }
+  if (customIconsCache !== null) return { ...customIconsCache };
+  const initial = readLocalStorageIcons();
+  customIconsCache = initial;
+  return { ...initial };
 }
 
 export function getInstanceCustomIcon(instanceId: string): string | null {
@@ -312,13 +324,50 @@ export function getInstanceCustomIcon(instanceId: string): string | null {
 
 export function saveInstanceCustomIcon(instanceId: string, dataUrl: string | null): void {
   const map = loadCustomIcons();
-  if (dataUrl) {
-    map[instanceId] = dataUrl;
-  } else {
-    delete map[instanceId];
+  if (!iconsHydrated) pendingIconEdits[instanceId] = dataUrl;
+  if (dataUrl) map[instanceId] = dataUrl;
+  else delete map[instanceId];
+  customIconsCache = map;
+  try { localStorage.setItem(CUSTOM_ICONS_KEY, JSON.stringify(map)); } catch {}
+  if (iconsHydrated) {
+    void invoke("save_custom_icons", { dataJson: JSON.stringify(map) }).catch(() => {});
   }
-  localStorage.setItem(CUSTOM_ICONS_KEY, JSON.stringify(map));
   window.dispatchEvent(new CustomEvent("noxen-icons-updated"));
+}
+
+export async function hydrateCustomIconsFromDisk(): Promise<Record<string, string>> {
+  if (iconsHydrated && customIconsCache !== null) return { ...customIconsCache };
+  if (hydrateIconsPromise) return hydrateIconsPromise;
+  hydrateIconsPromise = (async () => {
+    const lsMap = readLocalStorageIcons();
+    let baseMap: Record<string, string> = lsMap;
+    let hadDisk = false;
+    try {
+      const raw = await invoke<string>("load_custom_icons");
+      if (raw && raw.trim() !== "") {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          baseMap = parsed;
+          hadDisk = true;
+        }
+      }
+    } catch {}
+    const merged = { ...baseMap };
+    const hadPending = Object.keys(pendingIconEdits).length > 0;
+    Object.entries(pendingIconEdits).forEach(([k, v]) => {
+      if (v) merged[k] = v;
+      else delete merged[k];
+    });
+    customIconsCache = merged;
+    iconsHydrated = true;
+    try { localStorage.setItem(CUSTOM_ICONS_KEY, JSON.stringify(merged)); } catch {}
+    if ((!hadDisk && Object.keys(merged).length > 0) || hadPending) {
+      void invoke("save_custom_icons", { dataJson: JSON.stringify(merged) }).catch(() => {});
+    }
+    window.dispatchEvent(new CustomEvent("noxen-icons-updated"));
+    return { ...merged };
+  })().finally(() => { hydrateIconsPromise = null; });
+  return hydrateIconsPromise;
 }
 
 export function getPresetMeta(presetId?: string): IconPreset {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Archive, ChevronRight, Clock, Download, User } from "lucide-react";
-import { getPresetMeta, loadCustomIcons } from "./instanceIcons";
+import { getPresetMeta, hydrateCustomIconsFromDisk, loadCustomIcons } from "./instanceIcons";
 
 type Page = "Home" | "Instancias" | "Mods" | "Ajustes";
 
@@ -124,7 +124,14 @@ export default function HomePage({
   const [pageIdx, setPageIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const weekDays = useMemo(() => getLast7Days(), []);
-  const customIcons = useMemo(() => loadCustomIcons(), [instances]);
+  const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
+  useEffect(() => {
+    setCustomIcons(loadCustomIcons());
+    const syncIcons = () => setCustomIcons(loadCustomIcons());
+    window.addEventListener("noxen-icons-updated", syncIcons);
+    void hydrateCustomIconsFromDisk();
+    return () => window.removeEventListener("noxen-icons-updated", syncIcons);
+  }, [instances]);
 
   const greeting = useMemo(() => {
     const idx = new Date().getHours() % GREETING_TEMPLATES.length;

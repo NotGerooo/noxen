@@ -550,6 +550,32 @@ fn save_mod_folders(data_json: String, app: AppHandle) -> Result<(), String> {
     fs::write(&path, data_json).map_err(|e| e.to_string())
 }
 
+fn noxen_json_file(app: &AppHandle, filename: &str) -> Result<PathBuf, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = root.join(".minecraft");
+    let _ = fs::create_dir_all(&dir);
+    Ok(dir.join(filename))
+}
+fn read_noxen_json_store(app: &AppHandle, filename: &str) -> Result<String, String> {
+    let path = noxen_json_file(app, filename)?;
+    if !path.exists() { return Ok(String::new()); }
+    fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+fn write_noxen_json_store(app: &AppHandle, filename: &str, data_json: String) -> Result<(), String> {
+    let path = noxen_json_file(app, filename)?;
+    fs::write(&path, data_json).map_err(|e| e.to_string())
+}
+#[tauri::command] fn load_accounts_store(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_accounts.json") }
+#[tauri::command] fn save_accounts_store(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_accounts.json", data_json) }
+#[tauri::command] fn load_instance_tabs(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_instance_tabs.json") }
+#[tauri::command] fn save_instance_tabs(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_instance_tabs.json", data_json) }
+#[tauri::command] fn load_modpack_meta(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_instance_modpack.json") }
+#[tauri::command] fn save_modpack_meta(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_instance_modpack.json", data_json) }
+#[tauri::command] fn load_keybind_combos(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_keybind_combos.json") }
+#[tauri::command] fn save_keybind_combos(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_keybind_combos.json", data_json) }
+#[tauri::command] fn load_custom_icons(app: AppHandle) -> Result<String, String> { read_noxen_json_store(&app, "noxen_custom_icons.json") }
+#[tauri::command] fn save_custom_icons(data_json: String, app: AppHandle) -> Result<(), String> { write_noxen_json_store(&app, "noxen_custom_icons.json", data_json) }
+
 fn playtime_file(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let dir = root.join(".minecraft");
@@ -937,10 +963,11 @@ struct MinecraftVersion {
 }
 
 #[tauri::command]
-async fn get_minecraft_versions() -> Result<Vec<MinecraftVersion>, String> {
+async fn get_minecraft_versions(client: tauri::State<'_, reqwest::Client>) -> Result<Vec<MinecraftVersion>, String> {
     let url = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
 
-    let manifest = reqwest::get(url)
+    let manifest = client.get(url)
+        .send()
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
@@ -1054,7 +1081,7 @@ async fn download_batch(
 
 #[tauri::command]
 async fn install_vanilla(version: String, app: AppHandle) -> Result<String, String> {
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     fs::create_dir_all(&minecraft).map_err(|e| e.to_string())?;
@@ -1184,7 +1211,7 @@ async fn install_instance(
         return install_vanilla(version, app).await;
     }
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     let installers = minecraft.join(".noxen-installers");
@@ -1595,7 +1622,7 @@ async fn launch_instance(
         &fs::read(&base_json_path).map_err(|e| e.to_string())?
     ).map_err(|e| e.to_string())?;
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let mut libraries = Vec::new();
     let mut seen_artifacts = std::collections::HashSet::new();
     let artifact_key = |lib: &serde_json::Value| -> Option<String> {
@@ -1799,7 +1826,7 @@ async fn launch_instance(
     let _ = ensure_csl_config(&game_directory);
     let mut use_agent = loader.eq_ignore_ascii_case("vanilla");
     if !use_agent {
-        let _ = ensure_csl_mod(&game_directory, &loader, &version).await;
+        let _ = ensure_csl_mod(&game_directory, &loader, &version, &client).await;
         let has_csl = fs::read_dir(game_directory.join("mods")).ok().into_iter().flatten().flatten().any(|e| {
             let n = e.file_name().to_string_lossy().to_ascii_lowercase();
             n.contains("customskinloader") && n.ends_with(".jar")
@@ -1997,6 +2024,7 @@ struct ModrinthProject {
 
 #[tauri::command]
 async fn search_modrinth_mods(
+    client: tauri::State<'_, reqwest::Client>,
     project_type: Option<String>,
     query: String,
     versions: Vec<String>,
@@ -2057,8 +2085,6 @@ async fn search_modrinth_mods(
         _ => "relevance",
     };
 
-    let client = reqwest::Client::new();
-
     let response: serde_json::Value = client
         .get("https://api.modrinth.com/v2/search")
         .query(&[
@@ -2108,6 +2134,7 @@ struct ModrinthSearchResponse {
 
 #[tauri::command]
 async fn search_modrinth_paged(
+    client: tauri::State<'_, reqwest::Client>,
     project_type: Option<String>,
     query: String,
     versions: Vec<String>,
@@ -2148,7 +2175,6 @@ async fn search_modrinth_paged(
     let limit_str = limit.unwrap_or(21).clamp(1, 50).to_string();
     let offset_str = offset.unwrap_or(0).to_string();
 
-    let client = reqwest::Client::new();
     let response: serde_json::Value = client
         .get("https://api.modrinth.com/v2/search")
         .query(&[
@@ -2203,6 +2229,7 @@ struct ModrinthVersionInfo {
 
 #[tauri::command]
 async fn get_modrinth_versions(
+    client: tauri::State<'_, reqwest::Client>,
     project_id: String,
 ) -> Result<Vec<ModrinthVersionInfo>, String> {
     if project_id.is_empty()
@@ -2211,7 +2238,6 @@ async fn get_modrinth_versions(
         return Err("Identificador de proyecto inválido".into());
     }
 
-    let client = reqwest::Client::new();
     let url = format!("https://api.modrinth.com/v2/project/{}/version", project_id);
 
     let response: serde_json::Value = client
@@ -2270,7 +2296,7 @@ async fn install_modrinth_mod(
         return Err("Esta instancia necesita Fabric, Forge, NeoForge o Quilt para instalar mods.".into());
     }
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let url = format!("https://api.modrinth.com/v2/version/{}", version_id);
 
     let version_data: serde_json::Value = client
@@ -2400,7 +2426,7 @@ async fn install_modrinth_modpack(
         return Err("Identificador de modpack o versión inválido".into());
     }
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let _ = app.emit("install-progress", "Consultando versión del modpack...");
 
     let version_data: serde_json::Value = client
@@ -2644,6 +2670,7 @@ async fn update_modpack_instance(
 
 #[tauri::command]
 async fn get_modrinth_author_avatar(
+    client: tauri::State<'_, reqwest::Client>,
     username: String,
 ) -> Result<Option<String>, String> {
     if username.is_empty()
@@ -2652,7 +2679,6 @@ async fn get_modrinth_author_avatar(
         return Ok(None);
     }
 
-    let client = reqwest::Client::new();
     let url = format!("https://api.modrinth.com/v2/user/{}", username);
 
     let response = client
@@ -3140,7 +3166,7 @@ fn decode_base64_data(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-async fn ensure_csl_mod(game_dir: &Path, loader: &str, mc_version: &str) -> Result<(), String> {
+async fn ensure_csl_mod(game_dir: &Path, loader: &str, mc_version: &str, client: &reqwest::Client) -> Result<(), String> {
     if loader.eq_ignore_ascii_case("vanilla") {
         return Ok(());
     }
@@ -3156,7 +3182,6 @@ async fn ensure_csl_mod(game_dir: &Path, loader: &str, mc_version: &str) -> Resu
         }
     }
 
-    let client = reqwest::Client::new();
     let url = "https://api.modrinth.com/v2/project/customskinloader/version";
     if let Ok(resp) = client.get(url).header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION"))).send().await {
         if let Ok(versions) = resp.json::<serde_json::Value>().await {
@@ -3325,12 +3350,10 @@ fn save_offline_skin_files(
     Ok(format!("Skin sincronizada para {}", clean_user))
 }
 
-#[tauri::command]
-async fn fetch_texture_data_url(url: String) -> Result<String, String> {
+async fn fetch_texture_data_url_with_client(client: &reqwest::Client, url: String) -> Result<String, String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("URL no válida".into());
     }
-    let client = reqwest::Client::new();
     let bytes = client
         .get(&url)
         .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
@@ -3338,6 +3361,11 @@ async fn fetch_texture_data_url(url: String) -> Result<String, String> {
         .error_for_status().map_err(|e| e.to_string())?
         .bytes().await.map_err(|e| e.to_string())?;
     Ok(format!("data:image/png;base64,{}", encode_base64(&bytes)))
+}
+
+#[tauri::command]
+async fn fetch_texture_data_url(client: tauri::State<'_, reqwest::Client>, url: String) -> Result<String, String> {
+    fetch_texture_data_url_with_client(&client, url).await
 }
 
 #[derive(Serialize)]
@@ -3348,12 +3376,11 @@ struct FetchedPlayerSkin {
 }
 
 #[tauri::command]
-async fn fetch_mc_player_skin(username: String) -> Result<FetchedPlayerSkin, String> {
+async fn fetch_mc_player_skin(client: tauri::State<'_, reqwest::Client>, username: String) -> Result<FetchedPlayerSkin, String> {
     let clean = username.trim();
     if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err("Nick de Minecraft inválido".into());
     }
-    let client = reqwest::Client::new();
     let profile: serde_json::Value = client
         .get(&format!("https://api.ashcon.app/mojang/v2/user/{}", clean))
         .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
@@ -3365,10 +3392,10 @@ async fn fetch_mc_player_skin(username: String) -> Result<FetchedPlayerSkin, Str
         .as_str()
         .ok_or("El jugador no tiene skin pública")?;
     let slim = profile["textures"]["slim"].as_bool().unwrap_or(false);
-    let skin_data_url = fetch_texture_data_url(skin_url.to_string()).await?;
+    let skin_data_url = fetch_texture_data_url_with_client(&client, skin_url.to_string()).await?;
 
     let cape_data_url = if let Some(cape_url) = profile["textures"]["cape"]["url"].as_str() {
-        fetch_texture_data_url(cape_url.to_string()).await.ok()
+        fetch_texture_data_url_with_client(&client, cape_url.to_string()).await.ok()
     } else {
         None
     };
@@ -3403,6 +3430,7 @@ fn cf_fallback_cdn_url(file_id: u64, filename: &str) -> String {
 
 #[tauri::command]
 async fn search_curseforge_paged(
+    client: tauri::State<'_, reqwest::Client>,
     project_type: Option<String>,
     query: String,
     versions: Vec<String>,
@@ -3458,7 +3486,6 @@ async fn search_curseforge_paged(
         }
     }
 
-    let client = reqwest::Client::new();
     let url = format!("{}/mods/search", cf_base_url(&api_key));
     let response: serde_json::Value = cf_apply_auth(client.get(&url).query(&params), &api_key)
         .send().await.map_err(|e| format!("Error conectando con CurseForge: {}", e))?
@@ -3499,6 +3526,7 @@ async fn search_curseforge_paged(
 
 #[tauri::command]
 async fn get_curseforge_versions(
+    client: tauri::State<'_, reqwest::Client>,
     project_id: String,
     api_key: Option<String>,
 ) -> Result<Vec<ModrinthVersionInfo>, String> {
@@ -3506,7 +3534,6 @@ async fn get_curseforge_versions(
         return Err("ID de proyecto CurseForge inválido".into());
     }
 
-    let client = reqwest::Client::new();
     let url = format!("{}/mods/{}/files", cf_base_url(&api_key), project_id);
     let response: serde_json::Value = cf_apply_auth(client.get(&url).query(&[("pageSize", "50")]), &api_key)
         .send().await.map_err(|e| e.to_string())?
@@ -3574,7 +3601,7 @@ async fn install_curseforge_file(
         return Err("Esta instancia necesita Fabric, Forge, NeoForge o Quilt para instalar mods.".into());
     }
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let url = format!("{}/mods/{}/files/{}", cf_base_url(&api_key), project_id, file_id);
     let resp: serde_json::Value = cf_apply_auth(client.get(&url), &api_key)
         .send().await.map_err(|e| e.to_string())?
@@ -3666,7 +3693,7 @@ async fn install_curseforge_modpack(
         return Err("ID de modpack CurseForge inválido".into());
     }
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let _ = app.emit("install-progress", "Consultando archivo de CurseForge...");
     let file_url = format!("{}/mods/{}/files/{}", cf_base_url(&api_key), project_id, file_id);
     let resp: serde_json::Value = cf_apply_auth(client.get(&file_url), &api_key)
@@ -3867,13 +3894,13 @@ struct CurseForgeProjectDetails {
 
 #[tauri::command]
 async fn get_curseforge_project_details(
+    client: tauri::State<'_, reqwest::Client>,
     project_id: String,
     api_key: Option<String>,
 ) -> Result<CurseForgeProjectDetails, String> {
     if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("ID de CurseForge inválido".into());
     }
-    let client = reqwest::Client::new();
     let base = cf_base_url(&api_key);
     let mod_res = cf_apply_auth(client.get(&format!("{}/mods/{}", base, project_id)), &api_key).send().await;
     let desc_res = cf_apply_auth(client.get(&format!("{}/mods/{}/description", base, project_id)), &api_key).send().await;
@@ -3900,6 +3927,7 @@ async fn get_curseforge_project_details(
 
 #[tauri::command]
 async fn get_curseforge_file_changelog(
+    client: tauri::State<'_, reqwest::Client>,
     project_id: String,
     file_id: String,
     api_key: Option<String>,
@@ -3908,7 +3936,6 @@ async fn get_curseforge_file_changelog(
         || file_id.is_empty() || !file_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("ID inválido".into());
     }
-    let client = reqwest::Client::new();
     let url = format!("{}/mods/{}/files/{}/changelog", cf_base_url(&api_key), project_id, file_id);
     let v: serde_json::Value = cf_apply_auth(client.get(&url), &api_key)
         .send().await.map_err(|e| e.to_string())?
@@ -4718,7 +4745,7 @@ async fn import_instance_package(
                     content_metadata = Some(serde_json::Value::Array(content_items));
                 }
                 if !download_queue.is_empty() {
-                    let client = reqwest::Client::new();
+                    let client = app.state::<reqwest::Client>().inner().clone();
                     download_batch(&client, &app, download_queue, "Importando .skpack").await?;
                 }
                 let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
@@ -4761,7 +4788,7 @@ async fn import_instance_package(
                     q
                 };
                 if !download_queue.is_empty() {
-                    let client = reqwest::Client::new();
+                    let client = app.state::<reqwest::Client>().inner().clone();
                     download_batch(&client, &app, download_queue, "Importando modpack").await?;
                 }
                 let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
@@ -4782,7 +4809,7 @@ async fn import_instance_package(
                     (ids, format!("{}/", ov))
                 };
                 if !file_ids.is_empty() {
-                    let client = reqwest::Client::new();
+                    let client = app.state::<reqwest::Client>().inner().clone();
                     let mods_dir = game_directory.join("mods");
                     fs::create_dir_all(&mods_dir).map_err(|e| e.to_string())?;
                     let batch_url = format!("{}/mods/files", cf_base_url(&api_key));
@@ -5992,9 +6019,8 @@ fn parse_semver_tuple(v: &str) -> (u32, u32, u32) {
 }
 
 #[tauri::command]
-async fn check_app_update() -> Result<Option<AppUpdateInfo>, String> {
+async fn check_app_update(client: tauri::State<'_, reqwest::Client>) -> Result<Option<AppUpdateInfo>, String> {
     let current_ver = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::new();
     let resp = client
         .get("https://api.github.com/repos/NotGerooo/noxen/releases/latest")
         .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
@@ -6100,7 +6126,7 @@ async fn download_and_apply_update(
         },
     );
 
-    let client = reqwest::Client::new();
+    let client = app.state::<reqwest::Client>().inner().clone();
     let sha_url = sha256_url.filter(|u| u.starts_with("https://")).ok_or("Esta version no publica su SHA-256 (archivo .sha256 en el release). Actualizacion bloqueada por seguridad.")?;
     let mut resp = client
         .get(&download_url)
@@ -6239,7 +6265,15 @@ fn show_main_window(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let http_client = reqwest::Client::builder()
+        .user_agent(concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .pool_max_idle_per_host(10)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
     tauri::Builder::default()
+        .manage(http_client)
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             use tauri::{
@@ -6279,6 +6313,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_mod_folders,
             save_mod_folders,
+            load_accounts_store,
+            save_accounts_store,
+            load_instance_tabs,
+            save_instance_tabs,
+            load_modpack_meta,
+            save_modpack_meta,
+            load_keybind_combos,
+            save_keybind_combos,
+            load_custom_icons,
+            save_custom_icons,
             load_launcher_settings,
             save_launcher_settings,
             get_game_directory,
