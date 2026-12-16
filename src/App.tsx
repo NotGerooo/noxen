@@ -17,7 +17,6 @@ import {
   Settings,
   Shirt,
   Package,
-  Sparkles,
   Square,
   X
 } from "lucide-react";
@@ -1012,7 +1011,7 @@ function App() {
             <div className="sk-hub-card">
               <div className="sk-hub-top">
                 <div className="sk-hub-brand">
-                  <Sparkles size={15} />
+                  <NoxenLogo size={16} variant="mark" />
                   <span>Noxen Hub</span>
                 </div>
                 <button

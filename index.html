@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NOXEN</title>
+    <link rel="icon" type="image/svg+xml" href="/noxen-logo.svg" />
+    <link rel="alternate icon" href="/favicon.ico" />
     <style>
       html, body {
         margin: 0;
-        background: #05060a;
+        background: #08080e;
         color: #f3f4f8;
         overflow: hidden;
       }
@@ -17,12 +19,23 @@
         z-index: 9999;
         display: grid;
         place-items: center;
-        background: radial-gradient(circle at 50% 42%, rgba(139, 110, 255, 0.14), #05060a 62%);
+        background: radial-gradient(circle at 50% 42%, rgba(124, 92, 255, 0.16), #08080e 65%);
+      }
+      #nx-boot-splash svg {
+        display: block;
+        filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.65));
       }
     </style>
   </head>
   <body>
-    <div id="nx-boot-splash"></div>
+    <div id="nx-boot-splash">
+      <svg width="84" height="84" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <polygon points="22,26 38,26 78,74 62,74" fill="#7c5cff" />
+        <rect x="22" y="26" width="16" height="60" fill="#ece8ff" />
+        <rect x="62" y="14" width="16" height="60" fill="#4c82ff" />
+        <rect x="62" y="80" width="16" height="6" fill="#ece8ff" />
+      </svg>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
