@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Edit3, Folder, GripVertical, Layers, Package, Trash2 } from "lucide-react";
 import type { InstalledContentItem } from "./InstanceContentBrowser";
 import type { InstanceItem } from "./InstanceSettingsModal";
@@ -243,11 +244,12 @@ export default function ModFoldersSection({
           <div className="sk-loose-drop-hint">Suelta aquí para sacar de la carpeta</div>
         )}
       </div>
-      {dragVisual && (
+      {dragVisual && createPortal(
         <div className="sk-drag-ghost" style={{ left: dragVisual.x, top: dragVisual.y }}>
           {dragVisual.kind === "folder" ? <Folder size={13} /> : <Package size={13} />}
           <span>{dragVisual.label}</span>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

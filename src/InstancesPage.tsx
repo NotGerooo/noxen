@@ -67,7 +67,8 @@ import {
 } from "./modpackMetaStore";
 import { loadUiSettings } from "./settingsStore";
 import { bootCache } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView";
-import { SourceCornerBadge } from "./SourceLogos";
+import ModalPortal from "./ModalPortal";
+import { CurseForgeIcon, ModrinthIcon, SourceCornerBadge } from "./SourceLogos";
 import { scoreLocalSmartItem } from "./smartSearch"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, MOD_ORDER_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory, isClearLibraryMod, normalizeModDepId,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, loadModOrderMap, normalizeModFileKey, saveModFoldersMap, saveModOrderMap } from "./modFoldersTypes";
 
 export type InstanceLaunchStatus = {
@@ -314,7 +315,7 @@ export default function InstancesPage({
   const [folderTargetKeys, setFolderTargetKeys] = useState<string[]>([]);
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<ModFolderItem | null>(null);   const [bulkToggling, setBulkToggling] = useState(false);   const [depDeletePrompt, setDepDeletePrompt] = useState<{     targets: InstalledContentItem[];     dependents: InstalledContentItem[];     clearBulk: boolean;   } | null>(null);
 
-  const [versionModalItem, setVersionModalItem] = useState<InstalledContentItem | null>(null);
+  const [versionModalItem, setVersionModalItem] = useState<InstalledContentItem | null>(null);   const [versionModalSource, setVersionModalSource] = useState<"modrinth" | "curseforge">("modrinth");
   const [itemVersions, setItemVersions] = useState<ModVersion[]>([]);
   const [loadingItemVersions, setLoadingItemVersions] = useState(false);
   const [switchingVersionId, setSwitchingVersionId] = useState<string | null>(null);
@@ -343,7 +344,7 @@ export default function InstancesPage({
   const tabsPopoverRef = useRef<HTMLDivElement | null>(null);
   const tabsBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkSeqRef = useRef(0);
-  const activeInstanceIdRef = useRef<string | null>(activeInstanceId);
+  const activeInstanceIdRef = useRef<string | null>(activeInstanceId);   const installedByInstanceRef = useRef(installedByInstance);   installedByInstanceRef.current = installedByInstance;
   const skipNextSaveRef = useRef(true);
   const diskInstancesLoadedRef = useRef(false);   const modFoldersUserEditedRef = useRef(false);   const modOrderUserEditedRef = useRef(false);   const modOrderMapRef = useRef(modOrderMap);   modOrderMapRef.current = modOrderMap;
   activeInstanceIdRef.current = activeInstanceId;
@@ -1014,7 +1015,7 @@ export default function InstancesPage({
 
     try {
       const diskMods = await invoke<DiskModInfo[]>("sync_instance_mods", { instanceId: instId });
-      const current = installedByInstance[instId] ?? [];
+      const current = installedByInstanceRef.current[instId] ?? [];
       const byBaseFile = new Map<string, InstalledContentItem>();
       const byPrefix = new Map<string, InstalledContentItem>();
 
@@ -1668,18 +1669,20 @@ export default function InstancesPage({
     onToast?.(`Instancia duplicada como "${copyName}"`);
   };
 
-  const openChangeModVersion = async (item: InstalledContentItem) => {
+  const openChangeModVersion = async (item: InstalledContentItem, forcedSource?: "modrinth" | "curseforge") => {
+    const targetSrc = forcedSource ?? getItemSource(item) ?? "modrinth";
     setShowAllVersionsInModal(false);
+    setVersionModalSource(targetSrc);
     setVersionModalItem(item);
     setItemVersions([]);
     setLoadingItemVersions(true);
     try {
-      const isCf = item.source === "curseforge" || (!!item.projectId && /^\d+$/.test(item.projectId) && !item.sha1);
-      let pid = item.projectId;
+      const cfKey = loadUiSettings().curseforgeApiKey || null;
+      let pid = item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : undefined;
       let cfId = item.curseforgeId || (item.projectId && /^\d+$/.test(item.projectId) ? item.projectId : undefined);
       let vid = item.versionId, vnum = item.versionLabel, gvs = item.gameVersions, lds = item.loaders;
 
-      if ((!vid || !pid || /^\d+$/.test(pid || "")) && item.sha1) {
+      if (targetSrc === "modrinth" && (!vid || !pid) && item.sha1) {
         try {
           const hr = await fetch(`https://api.modrinth.com/v2/version_file/${encodeURIComponent(item.sha1)}?algorithm=sha1`);
           if (hr.ok) {
@@ -1691,35 +1694,40 @@ export default function InstancesPage({
         } catch {}
       }
 
-      if (isCf && cfId) {
-        const cfVs = await invoke<ModVersion[]>("get_curseforge_versions", { projectId: cfId, apiKey: loadUiSettings().curseforgeApiKey || null });
+      if (targetSrc === "curseforge") {
+        if (!cfId) {
+          const sr = await invoke<SearchResultLite>("search_curseforge_paged", {
+            projectType: item.type, query: item.name, versions: [], loaders: [], sortIndex: "relevance", offset: 0, limit: 8, apiKey: cfKey
+          });
+          const k = normalizeMatchKey(item.slug || item.name);
+          const nk = normalizeMatchKey(item.name);
+          cfId = (sr.hits.find(h => normalizeMatchKey(h.slug) === k || normalizeMatchKey(h.title) === nk) ?? sr.hits[0])?.project_id;
+        }
+        if (!cfId) throw new Error("No se encontró el proyecto en CurseForge.");
+        const cfVs = await invoke<ModVersion[]>("get_curseforge_versions", { projectId: cfId, apiKey: cfKey });
         const sorted = [...cfVs].map(v => ({ ...v, source: "curseforge" as const })).sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""));
-        setVersionModalItem(prev => prev ? { ...prev, projectId: cfId, curseforgeId: cfId, source: "curseforge", versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : prev);
+        setVersionModalItem(prev => prev ? { ...prev, curseforgeId: cfId, versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : prev);
         setItemVersions(sorted);
         return;
       }
 
-      if (!pid || /^\d+$/.test(pid)) {
-        const sr = await invoke<{ hits: { project_id: string }[] }>("search_modrinth_paged", {
-          projectType: item.type, query: item.name, versions: [], loaders: [], categories: [], sortIndex: "relevance", offset: 0, limit: 3
+      if (!pid) {
+        const sr = await invoke<SearchResultLite>("search_modrinth_paged", {
+          projectType: item.type, query: item.name, versions: [], loaders: [], categories: [], sortIndex: "relevance", offset: 0, limit: 6
         });
-        pid = sr.hits[0]?.project_id;
+        const k = normalizeMatchKey(item.slug || item.name);
+        const nk = normalizeMatchKey(item.name);
+        pid = (sr.hits.find(h => normalizeMatchKey(h.slug) === k || normalizeMatchKey(h.title) === nk) ?? sr.hits[0])?.project_id;
       }
-      if (!pid) throw new Error("No se encontró el proyecto en Modrinth ni CurseForge.");
+      if (!pid) throw new Error("No se encontró el proyecto en Modrinth.");
 
       const vs = await invoke<ModVersion[]>("get_modrinth_versions", { projectId: pid });
       const sorted = [...vs].map(v => ({ ...v, source: "modrinth" as const })).sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""));
-      if (activeInstanceId) {
-        setInstalledByInstance(prev => ({
-          ...prev,
-          [activeInstanceId]: (prev[activeInstanceId] ?? []).map(it => it.id === item.id ? { ...it, projectId: pid, curseforgeId: cfId || it.curseforgeId, versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : it)
-        }));
-      }
       setVersionModalItem(prev => prev ? { ...prev, projectId: pid, curseforgeId: cfId || prev.curseforgeId, versionId: vid, versionLabel: vnum, gameVersions: gvs, loaders: lds } : prev);
       setItemVersions(sorted);
     } catch (err) {
       onToast?.(String(err));
-      setVersionModalItem(null);
+      if (!forcedSource) setVersionModalItem(null);
     } finally {
       setLoadingItemVersions(false);
     }
@@ -1727,8 +1735,10 @@ export default function InstancesPage({
 
   const switchItemToVersion = async (targetVer: ModVersion) => {
     if (!activeInstance || !versionModalItem || switchingVersionId) return;
-    const targetSrc = targetVer.source || (versionModalItem.source === "curseforge" || (versionModalItem.projectId && /^\d+$/.test(versionModalItem.projectId)) ? "curseforge" : "modrinth");
-    const pid = targetSrc === "curseforge" ? (versionModalItem.curseforgeId || versionModalItem.projectId) : versionModalItem.projectId;
+    const targetSrc = targetVer.source || versionModalSource;
+    const pid = targetSrc === "curseforge"
+      ? (versionModalItem.curseforgeId || (versionModalItem.projectId && /^\d+$/.test(versionModalItem.projectId) ? versionModalItem.projectId : undefined))
+      : (versionModalItem.projectId && !/^\d+$/.test(versionModalItem.projectId) ? versionModalItem.projectId : undefined);
     if (!pid) return;
     setSwitchingVersionId(targetVer.id);
     try {
@@ -1749,26 +1759,29 @@ export default function InstancesPage({
           relativePath: `${getContentSubdir(versionModalItem.type)}/${versionModalItem.fileName}`
         }).catch(() => {});
       }
-      setInstalledByInstance(prev => ({
-        ...prev,
-        [activeInstance.id]: (prev[activeInstance.id] ?? []).map(it =>
+      setInstalledByInstance(prev => {
+        const nextList = (prev[activeInstance.id] ?? []).map(it =>
           it.id === versionModalItem.id
             ? {
                 ...it,
-                projectId: targetSrc === "modrinth" ? pid : it.projectId,
-                curseforgeId: targetSrc === "curseforge" ? pid : it.curseforgeId,
+                projectId: pid,
+                curseforgeId: targetSrc === "curseforge" ? pid : undefined,
                 source: targetSrc,
                 datePublished: targetVer.date_published,
                 versionId: targetVer.id,
                 versionLabel: targetVer.version_number,
                 fileName: newFname,
                 enabled: true,
+                sha1: undefined,
                 gameVersions: targetVer.game_versions,
                 loaders: targetVer.loaders
               }
             : it
-        )
-      }));
+        );
+        const next = { ...prev, [activeInstance.id]: nextList };
+        installedByInstanceRef.current = next;
+        return next;
+      });
       replaceModKeyInFolders(activeInstance.id, versionModalItem.type, versionModalItem.fileName, newFname);
       setUpdatesMap(prev => { const n = { ...prev }; delete n[versionModalItem.id]; return n; });
       void syncAndEnrichMods(activeInstance.id, false);
@@ -3070,7 +3083,8 @@ export default function InstancesPage({
               </div>
             )}
 
-            <ModFolderModal               open={folderModalOpen}               editingFolderId={editingFolderId}               folderNameDraft={folderNameDraft}               folderCategoryDraft={folderCategoryDraft}               folderDescDraft={folderDescDraft}               targetCount={folderTargetKeys.length}               onChangeName={setFolderNameDraft}               onChangeCategory={(cat, defDesc) => { setFolderCategoryDraft(cat); if (!folderDescDraft.trim()) setFolderDescDraft(defDesc); }}               onChangeDesc={setFolderDescDraft}               onSave={saveFolderModal}               onClose={() => setFolderModalOpen(false)}             />             {confirmDeleteFolder && (
+            <ModalPortal><ModFolderModal               open={folderModalOpen}               editingFolderId={editingFolderId}               folderNameDraft={folderNameDraft}               folderCategoryDraft={folderCategoryDraft}               folderDescDraft={folderDescDraft}               targetCount={folderTargetKeys.length}               onChangeName={setFolderNameDraft}               onChangeCategory={(cat, defDesc) => { setFolderCategoryDraft(cat); if (!folderDescDraft.trim()) setFolderDescDraft(defDesc); }}               onChangeDesc={setFolderDescDraft}               onSave={saveFolderModal}               onClose={() => setFolderModalOpen(false)}             />
+            </ModalPortal>             {confirmDeleteFolder && (<ModalPortal>
               <div className="sk-modal-backdrop" onClick={() => setConfirmDeleteFolder(null)}>
                 <div className="sk-new-inst-modal" style={{ width: "min(440px, 100%)" }} onClick={e => e.stopPropagation()}>
                   <div className="sk-new-inst-head">
@@ -3103,7 +3117,7 @@ export default function InstancesPage({
                   </div>
                 </div>
               </div>
-            )}
+            </ModalPortal>)}
 
             <div className="sk-mod-list">               {filteredItems.length > 0 ? (                 <ModFoldersSection                   activeInstance={activeInstance}                   isModpackInst={isModpackInst}                   filteredItems={filteredItems}                   folderList={modFoldersMap[currentFolderScopeKey] ?? []}                   contentSearch={contentSearch}                   selectMode={selectMode}                   selectedItemIds={selectedItemIds}                   unusedLibraryMap={modDepAnalysis.unusedLibMap}
                   updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
@@ -3118,7 +3132,7 @@ export default function InstancesPage({
           />
         )}
 
-        {depDeletePrompt && (
+        {depDeletePrompt && (<ModalPortal>
           <div className="sk-modal-backdrop" onClick={() => setDepDeletePrompt(null)}>
             <div className="sk-pick-modal" onClick={e => e.stopPropagation()}>
               <div className="sk-pick-head">
@@ -3213,9 +3227,9 @@ export default function InstancesPage({
               </div>
             </div>
           </div>
-        )}
+        </ModalPortal>)}
 
-        {versionModalItem && (
+        {versionModalItem && (<ModalPortal>
           <div
             className="sk-modal-backdrop"
             onClick={() => !switchingVersionId && setVersionModalItem(null)}
@@ -3231,10 +3245,7 @@ export default function InstancesPage({
                         <Package size={20} />
                       )}
                     </div>
-                    {(() => {
-                      const modalSrc = getItemSource(versionModalItem);
-                      return modalSrc ? <SourceCornerBadge source={modalSrc} /> : null;
-                    })()}
+                    <SourceCornerBadge source={versionModalSource} />
                   </div>
                   <div>
                     <h2>Cambiar versión de {versionModalItem.name}</h2>
@@ -3270,6 +3281,14 @@ export default function InstancesPage({
                 );
               })()}
 
+              <div className="sk-source-switch" style={{ width: "fit-content", minWidth: 230 }}>
+                <button type="button" className={`src-mr ${versionModalSource === "modrinth" ? "active" : ""}`} disabled={!!switchingVersionId} onClick={() => { if (versionModalSource !== "modrinth") void openChangeModVersion(versionModalItem, "modrinth"); }}>
+                  <ModrinthIcon size={13} /><span>Modrinth</span>
+                </button>
+                <button type="button" className={`src-cf ${versionModalSource === "curseforge" ? "active" : ""}`} disabled={!!switchingVersionId} onClick={() => { if (versionModalSource !== "curseforge") void openChangeModVersion(versionModalItem, "curseforge"); }}>
+                  <CurseForgeIcon size={13} /><span>CurseForge</span>
+                </button>
+              </div>
               <div
                 style={{
                   display: "flex",
@@ -3301,7 +3320,7 @@ export default function InstancesPage({
                 {loadingItemVersions ? (
                   <div className="mods-loading" style={{ minHeight: 140 }}>
                     <LoaderCircle className="mods-spinner" size={22} />
-                    <span>Cargando versiones de Modrinth...</span>
+                    <span>Cargando versiones de {versionModalSource === "curseforge" ? "CurseForge" : "Modrinth"}...</span>
                   </div>
                 ) : (() => {
                   const baseInstalledFile = versionModalItem.fileName
@@ -3403,9 +3422,10 @@ export default function InstancesPage({
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
 
-        {iconPickerForInstance && (
+        {iconPickerForInstance && (<ModalPortal>
           <IconPickerModal
             initialPreset={iconPickerForInstance.icon_preset}
             initialCustomIcon={customIcons[iconPickerForInstance.id] ?? null}
@@ -3420,10 +3440,11 @@ export default function InstancesPage({
               onToast?.("Icono de la instancia actualizado");
             }}
             onClose={() => setIconPickerForInstance(null)}
-          />
+          /></ModalPortal>
         )}
 
         {settingsModalInstance && (
+          <ModalPortal>
           <InstanceSettingsModal
             allInstances={instances}
             instance={settingsModalInstance}
@@ -3452,7 +3473,9 @@ export default function InstancesPage({
             onClose={() => setSettingsModalInstance(null)}
             onToast={onToast}
           />
+          </ModalPortal>
         )}
+      <ModalPortal>
       <ConfirmModal
         open={!!confirmDeleteInst}
         title="Eliminar instancia"
@@ -3461,8 +3484,9 @@ export default function InstancesPage({
         onCancel={() => setConfirmDeleteInst(null)}
         onConfirm={confirmDeleteNow}
       />
+      </ModalPortal>
 
-      {exportModalInst && (
+      {exportModalInst && (<ModalPortal>
         <div className="sk-modal-backdrop" onClick={() => !exporting && setExportModalInst(null)}>
           <div className="sk-new-inst-modal sk-new-inst-min" onClick={e => e.stopPropagation()}>
             <div className="sk-new-inst-head">
@@ -3533,12 +3557,12 @@ export default function InstancesPage({
             </div>
           </div>
         </div>
-      )}
+      </ModalPortal>)}
       </div>
     );
   }
 
-  return (     <div className="sk-inst-page">       <LibraryView         visibleInstances={visibleInstances}         selectedName={selectedName}         query={query}         sort={sort}         view={view}         error={error}         launchingId={launchingId}         launchStatus={launchStatus}         onQueryChange={setQuery}         onSortChange={setSort}         onViewChange={setView}         onRefreshLibrary={() => void refreshLibraryFromDisk(false)}         onOpenCreateModal={mode => { setCreateModalMode(mode); setShowForm(true); }}         onOpenInstance={inst => { onSelect(inst.name, inst.version, inst.loader); setActiveInstanceId(inst.id); setInstanceTab(tabPrefs.favorite); setBrowsingStore(false); }}         onPlayInstance={inst => { onSelect(inst.name, inst.version, inst.loader); onPlayInstance?.(inst); }}         onOpenSettings={inst => setSettingsModalInstance(inst)}         renderInstanceAvatar={renderInstanceAvatar}       />       {showForm && (
+  return (     <div className="sk-inst-page">       <LibraryView         visibleInstances={visibleInstances}         selectedName={selectedName}         query={query}         sort={sort}         view={view}         error={error}         launchingId={launchingId}         launchStatus={launchStatus}         onQueryChange={setQuery}         onSortChange={setSort}         onViewChange={setView}         onRefreshLibrary={() => void refreshLibraryFromDisk(false)}         onOpenCreateModal={mode => { setCreateModalMode(mode); setShowForm(true); }}         onOpenInstance={inst => { onSelect(inst.name, inst.version, inst.loader); setActiveInstanceId(inst.id); setInstanceTab(tabPrefs.favorite); setBrowsingStore(false); }}         onPlayInstance={inst => { onSelect(inst.name, inst.version, inst.loader); onPlayInstance?.(inst); }}         onOpenSettings={inst => setSettingsModalInstance(inst)}         renderInstanceAvatar={renderInstanceAvatar}       />       {showForm && (<ModalPortal>
         <CreateInstanceModal
           versions={versions}
           versionsLoading={versionsLoading}
@@ -3549,10 +3573,10 @@ export default function InstancesPage({
           onImported={handleImportedInstance}
           onToast={onToast}
           onClose={() => setShowForm(false)}
-        />
+        /></ModalPortal>
       )}
 
-      {settingsModalInstance && (
+      {settingsModalInstance && (<ModalPortal>
         <InstanceSettingsModal
             allInstances={instances}
           instance={settingsModalInstance}
@@ -3581,7 +3605,8 @@ export default function InstancesPage({
           onClose={() => setSettingsModalInstance(null)}
           onToast={onToast}
         />
-      )}
+      </ModalPortal>)}
+      <ModalPortal>
       <ConfirmModal
         open={!!confirmDeleteInst}
         title="Eliminar instancia"
@@ -3590,8 +3615,9 @@ export default function InstancesPage({
         onCancel={() => setConfirmDeleteInst(null)}
         onConfirm={confirmDeleteNow}
       />
+      </ModalPortal>
 
-      {exportModalInst && (
+      {exportModalInst && (<ModalPortal>
         <div className="sk-modal-backdrop" onClick={() => !exporting && setExportModalInst(null)}>
           <div className="sk-new-inst-modal sk-new-inst-min" onClick={e => e.stopPropagation()}>
             <div className="sk-new-inst-head">
@@ -3662,7 +3688,7 @@ export default function InstancesPage({
             </div>
           </div>
         </div>
-      )}
+      </ModalPortal>)}
     </div>
   );
 }

@@ -445,7 +445,6 @@ html[data-cosmic-preset="accent"] .sk-app::before {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  transform: translateZ(0);
   will-change: scroll-position;
   overscroll-behavior: contain;
   padding: 26px 30px 28px;

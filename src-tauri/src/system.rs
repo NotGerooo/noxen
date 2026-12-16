@@ -378,3 +378,117 @@ pub fn copy_text_to_clipboard(text: String) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     { let _ = text; Err("Portapapeles no soportado".into()) }
 }
+
+const ICON_GRADIENT_ICO: &[u8] = include_bytes!("../icons/icon.ico");
+const ICON_OBSIDIAN_ICO: &[u8] = include_bytes!("../icons/icon-obsidian.ico");
+const ICON_LIGHT_ICO: &[u8] = include_bytes!("../icons/icon-light.ico");
+const ICON_GRADIENT_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+const ICON_OBSIDIAN_PNG: &[u8] = include_bytes!("../icons/icon-obsidian.png");
+const ICON_LIGHT_PNG: &[u8] = include_bytes!("../icons/icon-light.png");
+
+#[tauri::command]
+pub fn sync_windows_app_icons(
+    style: String,
+    force_refresh: bool,
+    app: AppHandle,
+) -> Result<String, String> {
+    let norm = match style.trim().to_ascii_lowercase().as_str() {
+        "obsidian" => "obsidian",
+        "light" => "light",
+        _ => "gradient",
+    };
+    let (ico_bytes, png_bytes) = match norm {
+        "obsidian" => (ICON_OBSIDIAN_ICO, ICON_OBSIDIAN_PNG),
+        "light" => (ICON_LIGHT_ICO, ICON_LIGHT_PNG),
+        _ => (ICON_GRADIENT_ICO, ICON_GRADIENT_PNG),
+    };
+    if let Ok(img) = tauri::image::Image::from_bytes(png_bytes) {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_icon(img.clone());
+        }
+        if let Some(tray) = app.tray_by_id("noxen-tray") {
+            let _ = tray.set_icon(Some(img));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let ver = env!("CARGO_PKG_VERSION").replace(".", "");
+        let stamp = if force_refresh { unix_now_secs().to_string() } else { format!("v{ver}") };
+        let ico_filename = format!("noxen-icon-{norm}-{stamp}.ico");
+        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let data_dir = app.path().app_data_dir().ok();
+        let icon_dir = exe_dir
+            .filter(|d| fs::write(d.join(".nx_write_probe"), b"1").map(|_| { let _ = fs::remove_file(d.join(".nx_write_probe")); true }).unwrap_or(false))
+            .or(data_dir)
+            .ok_or("No se encontró directorio escribible para el icono")?;
+        if let Ok(entries) = fs::read_dir(&icon_dir) {
+            for e in entries.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with("noxen-icon-") && n.ends_with(".ico") && n != ico_filename {
+                    let _ = fs::remove_file(e.path());
+                }
+            }
+        }
+        let ico_path = icon_dir.join(&ico_filename);
+        fs::write(&ico_path, ico_bytes).map_err(|e| e.to_string())?;
+        let ps_tpl = r#"
+$ico = "__ICO_PATH__"
+$ver = "__APP_VER__"
+$updated = 0
+$ws = New-Object -ComObject WScript.Shell
+$desk = [Environment]::GetFolderPath("Desktop")
+$prog = [Environment]::GetFolderPath("Programs")
+$pinned = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+$candidates = @(
+  (Join-Path $desk "Noxen.lnk"),
+  (Join-Path $prog "Noxen.lnk")
+)
+if (Test-Path -LiteralPath $pinned) {
+  Get-ChildItem -LiteralPath $pinned -Filter "*.lnk" -ErrorAction SilentlyContinue | ForEach-Object { $candidates += $_.FullName }
+}
+foreach ($lnk in ($candidates | Select-Object -Unique)) {
+  if (Test-Path -LiteralPath $lnk) {
+    try {
+      $sc = $ws.CreateShortcut($lnk)
+      if ($lnk -like "*Noxen.lnk" -or ($sc.TargetPath -like "*noxen.exe")) {
+        $sc.IconLocation = "$ico,0"
+        $sc.Save()
+        $updated++
+      }
+    } catch {}
+  }
+}
+$regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Noxen"
+if (Test-Path -LiteralPath $regPath) {
+  try {
+    Set-ItemProperty -Path $regPath -Name "DisplayIcon" -Value "$ico,0"
+    Set-ItemProperty -Path $regPath -Name "DisplayVersion" -Value $ver
+  } catch {}
+}
+try {
+  Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public class NxSh { [DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b); }"
+  [NxSh]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+} catch {}
+& ie4uinit.exe -show 2>$null
+Write-Output $updated
+"#;
+        let ps_body = ps_tpl
+            .replace("__ICO_PATH__", &ico_path.to_string_lossy().replace("\"", ""))
+            .replace("__APP_VER__", env!("CARGO_PKG_VERSION"));
+        let ps_file = std::env::temp_dir().join(format!("noxen_sync_icons_{}.ps1", unix_now_secs()));
+        let mut bom_bytes = vec![0xEFu8, 0xBBu8, 0xBFu8];
+        bom_bytes.extend_from_slice(ps_body.as_bytes());
+        fs::write(&ps_file, &bom_bytes).map_err(|e| e.to_string())?;
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .arg(&ps_file)
+            .creation_flags(0x08000000)
+            .output();
+        let _ = fs::remove_file(&ps_file);
+        let count_str = output.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|| "0".into());
+        return Ok(format!("Iconos de ventana, bandeja y Windows actualizados ({} accesos directos)", count_str));
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok("Icono de aplicación actualizado".into())
+}

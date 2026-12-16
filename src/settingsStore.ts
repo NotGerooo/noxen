@@ -1,6 +1,7 @@
 export type SkTheme = "system" | "light" | "dark" | "oled";
 export type SkLayout = "modern" | "classic";
 export type CosmicPreset = "nebula" | "aurora" | "supernova" | "accent";
+export type AppIconStyle = "gradient" | "obsidian" | "light";
 
 export interface UiSettings {
   theme: SkTheme;
@@ -38,6 +39,7 @@ export interface UiSettings {
   notifyUpdates: boolean;
   notifyCrash: boolean;
   curseforgeApiKey?: string;
+  appIconStyle?: AppIconStyle;
 }
 
 export const ACCENT_PRESETS: { name: string; color: string }[] = [
@@ -96,7 +98,8 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   notifyDownloads: true,
   notifyUpdates: true,
   notifyCrash: true,
-  curseforgeApiKey: ""
+  curseforgeApiKey: "",
+  appIconStyle: "gradient"
 };
 
 const STORAGE_KEY = "noxen-ui-settings-v1";

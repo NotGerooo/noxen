@@ -8,6 +8,7 @@ import {
   RotateCcw, Settings, SlidersHorizontal, Trash2, X
 } from "lucide-react";
 import {
+  type AppIconStyle,
   ACCENT_PRESETS, COSMIC_PRESETS, DEFAULT_UI_SETTINGS, UiSettings,
   applyAppearanceToDom, loadUiSettings, resolveEffectiveTheme, saveUiSettings
 } from "./settingsStore";
@@ -76,6 +77,7 @@ export default function SettingsModal({
   const [validating, setValidating] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [copyingDiag, setCopyingDiag] = useState(false);
+  const [syncingIcons, setSyncingIcons] = useState(false);
   const [uninstallerAvailable, setUninstallerAvailable] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
 
@@ -174,7 +176,7 @@ export default function SettingsModal({
       setLocalUsername(cleanName);
       onChangeUsername(cleanName);
       setDirty(false);
-      window.dispatchEvent(new CustomEvent("noxen-settings-updated"));
+      window.dispatchEvent(new CustomEvent("noxen-settings-updated"));       window.dispatchEvent(new CustomEvent("noxen-icon-style-updated"));       void invoke("sync_windows_app_icons", { style: normalizedUi.appIconStyle ?? "gradient", forceRefresh: false }).catch(() => {});
       onToast("Ajustes guardados y aplicados");
     } catch (err) {
       onToast(`Error al guardar: ${String(err)}`);
@@ -241,6 +243,19 @@ export default function SettingsModal({
       if (upd) { onClose(); onUpdateFound?.(upd); }
       else onToast("Ya tienes la última versión de Noxen instalada");
     } catch { onToast("No se pudo consultar GitHub en este momento"); } finally { setCheckingUpdate(false); }
+  };
+
+  const handleSyncWindowsIcons = async (targetStyle?: AppIconStyle, forceRefresh = true) => {
+    if (syncingIcons) return;
+    const useStyle = targetStyle ?? ui.appIconStyle ?? "gradient";
+    setSyncingIcons(true);
+    try {
+      const msg = await invoke<string>("sync_windows_app_icons", { style: useStyle, forceRefresh });
+      saveUiSettings({ ...loadUiSettings(), appIconStyle: useStyle });
+      localStorage.setItem("noxen-last-icon-sync-ver", APP_VERSION);
+      window.dispatchEvent(new CustomEvent("noxen-icon-style-updated"));
+      onToast(msg);
+    } catch (err) { onToast(String(err)); } finally { setSyncingIcons(false); }
   };
 
   const handleCopyDiag = async () => {
@@ -353,6 +368,24 @@ export default function SettingsModal({
                   <div className="sk-setting-row vertical">
                     <div className="sk-setting-copy"><strong>Fuerza del acento ({ui.accentStrength ?? 120}%)</strong><span>Refuerza el brillo, bordes y contraste del color acento</span></div>
                     <input type="range" min={65} max={160} step={5} value={ui.accentStrength ?? 120} onChange={e => updateUi("accentStrength", Number(e.target.value))} style={{ accentColor: ui.accentColor, width: "100%" }} />
+                  </div>
+                </div>
+
+                <span className="sk-section-label">Ícono de la aplicación y Windows</span>
+                <div className="sk-group-card">
+                  <div className="sk-setting-row vertical">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                      <div className="sk-setting-copy"><strong>Estilo del ícono de NOXEN</strong><span>Se aplica a la app, barra de tareas, menú Inicio, escritorio y bandeja</span></div>
+                      <button type="button" className="sk-btn-secondary" disabled={syncingIcons} onClick={() => void handleSyncWindowsIcons(ui.appIconStyle ?? "gradient", true)}><RefreshCw size={13} /> {syncingIcons ? "Actualizando..." : "Actualizar iconos en Windows"}</button>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
+                      {([{ id: "gradient", label: "Oficial", desc: "Morado / Azul" }, { id: "obsidian", label: "Obsidiana", desc: "Oscuro neutro" }, { id: "light", label: "Nieve", desc: "Claro minimalista" }] as const).map(opt => (
+                        <button key={opt.id} type="button" className={`sk-action-row-btn ${(ui.appIconStyle ?? "gradient") === opt.id ? "active" : ""}`} style={{ padding: "10px 12px", borderColor: (ui.appIconStyle ?? "gradient") === opt.id ? "var(--nx-accent)" : undefined, background: (ui.appIconStyle ?? "gradient") === opt.id ? "var(--nx-accent-soft)" : undefined }} onClick={() => { updateUi("appIconStyle", opt.id); void handleSyncWindowsIcons(opt.id, true); }}>
+                          <NoxenLogo size={28} iconStyle={opt.id} />
+                          <div className="sk-setting-copy"><strong>{opt.label}</strong><span>{opt.desc}</span></div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -535,7 +568,7 @@ export default function SettingsModal({
                       <div className="sk-logo-mark" style={{ width: 40, height: 40 }}><NoxenLogo size={36} variant="badge" /></div>
                       <div className="sk-setting-copy"><strong>Noxen Launcher {APP_VERSION} Beta</strong><span>Construido con Tauri v2 + React 19 + TypeScript</span></div>
                     </div>
-                    <button type="button" className="sk-btn-secondary" disabled={checkingUpdate} onClick={() => void checkUpdatesFromGithub()}>{checkingUpdate ? "Comprobando..." : "Buscar actualizaciones"}</button>
+                    <div className="sk-inline-controls"><button type="button" className="sk-btn-secondary" disabled={syncingIcons} onClick={() => void handleSyncWindowsIcons(ui.appIconStyle ?? "gradient", true)}><RefreshCw size={13} /> {syncingIcons ? "Actualizando..." : "Actualizar iconos"}</button><button type="button" className="sk-btn-secondary" disabled={checkingUpdate} onClick={() => void checkUpdatesFromGithub()}>{checkingUpdate ? "Comprobando..." : "Buscar actualizaciones"}</button></div>
                   </div>
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy"><strong>Soporte y diagnóstico</strong><span>Copia un informe técnico con versión, Java, instancias y latest.log</span></div>

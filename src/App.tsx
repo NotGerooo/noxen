@@ -190,6 +190,13 @@ function App() {
 
   useEffect(() => {
     refreshPlaytimeAndInstances();
+    const lastIconVer = localStorage.getItem("noxen-last-icon-sync-ver");
+    if (lastIconVer !== APP_VERSION) {
+      const curStyle = loadUiSettings().appIconStyle ?? "gradient";
+      void invoke("sync_windows_app_icons", { style: curStyle, forceRefresh: false })
+        .then(() => { localStorage.setItem("noxen-last-icon-sync-ver", APP_VERSION); })
+        .catch(() => {});
+    }
     void hydrateAccountsFromDisk().then(() => { if (active) { setAccountsState(loadAccountsState()); setAccountsHydrated(true); } });
     void hydrateCustomIconsFromDisk().then(icons => { if (active) { setCustomIcons(icons); refreshFolderIcons(); } });
     void hydrateModpackMetaFromDisk();
@@ -500,7 +507,7 @@ function App() {
 
       if (!active) return;
       const elapsed = performance.now() - startedAt;
-      const minShow = Math.max(0, 1800 - elapsed);
+      const minShow = Math.max(0, 2600 - elapsed);
       window.setTimeout(() => {
         if (!active) return;
         setSplashExiting(true);

@@ -53,6 +53,9 @@ pub fn run() {
                 });
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
+                if let Some(win) = tauri::Manager::get_webview_window(app, "main") {
+                    let _ = win.set_icon(icon.clone());
+                }
             }
             let _tray = tray_builder.build(app)?;
             Ok(())
@@ -136,7 +139,8 @@ pub fn run() {
             instances::create_instance_shortcut,
             instances::save_instance_keybinds,
             system::collect_diagnostic_report,
-            system::copy_text_to_clipboard
+            system::copy_text_to_clipboard,
+            system::sync_windows_app_icons
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
