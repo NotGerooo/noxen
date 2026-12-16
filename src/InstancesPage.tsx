@@ -222,7 +222,7 @@ function formatLastPlayed(ts?: number | null): string {
 
 type ViewMode = "grid" | "list";
 type SortMode = "lastPlayed" | "name" | "version";
-type InstanceTabId = "Contenido" | "Mundos" | "Galería" | "Archivos" | "Consola";
+type InstanceTabId = "Contenido" | "Mundos" | "Galería" | "Archivos" | "Consola" | "Keybinds";
 
 interface TabPrefs {
   order: InstanceTabId[];
@@ -230,7 +230,7 @@ interface TabPrefs {
   favorite: InstanceTabId;
 }
 
-const DEFAULT_ORDER: InstanceTabId[] = ["Contenido", "Mundos", "Galería", "Archivos", "Consola"];
+const DEFAULT_ORDER: InstanceTabId[] = ["Contenido", "Mundos", "Galería", "Archivos", "Consola", "Keybinds"];
 
 const DEFAULT_TAB_PREFS: TabPrefs = {
   order: DEFAULT_ORDER,
@@ -239,7 +239,8 @@ const DEFAULT_TAB_PREFS: TabPrefs = {
     Mundos: true,
     "Galería": true,
     Archivos: true,
-    Consola: false
+    Consola: false,
+    Keybinds: true
   },
   favorite: "Contenido"
 };
@@ -249,18 +250,34 @@ const TAB_ICONS: Record<InstanceTabId, typeof Layers> = {
   Mundos: Globe,
   "Galería": Image,
   Archivos: Folder,
-  Consola: Terminal
+  Consola: Terminal,
+  Keybinds: Keyboard
 };
+
+function normalizeTabPrefs(raw: unknown): TabPrefs {
+  if (!raw || typeof raw !== "object") return DEFAULT_TAB_PREFS;
+  const obj = raw as { order?: unknown; visible?: Record<string, boolean>; favorite?: unknown };
+  const validOrder = Array.isArray(obj.order)
+    ? obj.order.filter((id): id is InstanceTabId => typeof id === "string" && DEFAULT_ORDER.includes(id as InstanceTabId))
+    : [];
+  const mergedOrder: InstanceTabId[] = [...validOrder];
+  DEFAULT_ORDER.forEach(id => {
+    if (!mergedOrder.includes(id)) mergedOrder.push(id);
+  });
+  const fav = typeof obj.favorite === "string" && DEFAULT_ORDER.includes(obj.favorite as InstanceTabId)
+    ? (obj.favorite as InstanceTabId)
+    : "Contenido";
+  return {
+    order: mergedOrder,
+    visible: { ...DEFAULT_TAB_PREFS.visible, ...(obj.visible || {}) },
+    favorite: fav
+  };
+}
 
 function loadTabPrefs(): TabPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem("noxen-instance-tabs") || "null");
-    if (!raw) return DEFAULT_TAB_PREFS;
-    return {
-      order: Array.isArray(raw.order) && raw.order.length === 5 ? raw.order : DEFAULT_ORDER,
-      visible: { ...DEFAULT_TAB_PREFS.visible, ...(raw.visible || {}) },
-      favorite: raw.favorite || "Contenido"
-    };
+    return normalizeTabPrefs(raw);
   } catch {
     return DEFAULT_TAB_PREFS;
   }
@@ -430,7 +447,6 @@ export default function InstancesPage({
   const [contentSearch, setContentSearch] = useState("");
   const [contentTypeFilter, setContentTypeFilter] =
     useState<InstalledContentItem["type"]>("mod");
-  const [showKeybinds, setShowKeybinds] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [modFoldersMap, setModFoldersMap] = useState<Record<string, ModFolderItem[]>>(() => loadModFoldersMap());
@@ -472,6 +488,8 @@ export default function InstancesPage({
   const tabsBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkSeqRef = useRef(0);
   const activeInstanceIdRef = useRef<string | null>(activeInstanceId);
+  const skipNextSaveRef = useRef(true);
+  const diskInstancesLoadedRef = useRef(false);
   activeInstanceIdRef.current = activeInstanceId;
   const tabsHydratedRef = useRef(false);
   const tabPrefsUserEditedRef = useRef(false);
@@ -551,7 +569,6 @@ export default function InstancesPage({
       setActiveInstanceId(requestedInstanceId);
       setInstanceTab(tabPrefs.favorite);
       setBrowsingStore(false);
-      setShowKeybinds(false);
       setMoreMenuOpen(false);
       setTabsPopoverOpen(false);
     }
@@ -603,6 +620,9 @@ export default function InstancesPage({
   const refreshInstancesPlaytimeOnly = async () => {
     try {
       const data = await invoke<InstanceItem[]>("load_instances");
+      bootCache.instances = data;
+      diskInstancesLoadedRef.current = true;
+      skipNextSaveRef.current = true;
       setInstances(data);
       setLoaded(true);
     } catch {}
@@ -624,6 +644,9 @@ export default function InstancesPage({
         }
       });
       setCustomIcons(loadCustomIcons());
+      bootCache.instances = data;
+      diskInstancesLoadedRef.current = true;
+      skipNextSaveRef.current = true;
       setInstances(data);
       setLoaded(true);
       if (!silent) onToast?.(`Biblioteca actualizada (${data.length} instancias)`);
@@ -653,11 +676,7 @@ export default function InstancesPage({
       if (raw && raw.trim() !== "") {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          const hydrated: TabPrefs = {
-            order: Array.isArray(parsed.order) && parsed.order.length === 5 ? parsed.order : DEFAULT_ORDER,
-            visible: { ...DEFAULT_TAB_PREFS.visible, ...(parsed.visible || {}) },
-            favorite: parsed.favorite || "Contenido"
-          };
+          const hydrated: TabPrefs = normalizeTabPrefs(parsed);
           tabsHydratedRef.current = true;
           setTabPrefs(hydrated);
           try { localStorage.setItem("noxen-instance-tabs", JSON.stringify(hydrated)); } catch {}
@@ -700,7 +719,12 @@ export default function InstancesPage({
 
   useEffect(() => {
     if (!loaded) return;
+    bootCache.instances = instances;
     onInstancesChange?.(instances);
+    if (!diskInstancesLoadedRef.current || skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     invoke("save_instances", { instances }).catch(err =>
       setError(`No se pudieron guardar los cambios: ${String(err)}`)
     );
@@ -2552,9 +2576,8 @@ export default function InstancesPage({
                     <button
                       key={typeKey}
                       type="button"
-                      className={`sk-subpill ${!showKeybinds && contentTypeFilter === typeKey ? "active" : ""}`}
+                      className={`sk-subpill ${contentTypeFilter === typeKey ? "active" : ""}`}
                       onClick={() => {
-                        setShowKeybinds(false);
                         setContentTypeFilter(typeKey);
                       }}
                     >
@@ -2563,22 +2586,9 @@ export default function InstancesPage({
                       {badge > 0 && <small>{badge}</small>}
                     </button>
                   ))}
-                  <button
-                    type="button"
-                    className={`sk-subpill ${showKeybinds ? "active" : ""}`}
-                    onClick={() => {
-                      setShowKeybinds(true);
-                      setSelectMode(false);
-                      setSelectedItemIds([]);
-                    }}
-                  >
-                    <Keyboard size={13} />
-                    <span>Keybinds</span>
-                  </button>
                 </div>
               </div>
 
-              {!showKeybinds && (
               <div className="sk-content-controls">
                 <label className="sk-inline-search">
                   <Search size={14} />
@@ -2646,13 +2656,7 @@ export default function InstancesPage({
                   <Plus size={14} /> Añadir
                 </button>
               </div>
-              )}
             </div>
-
-            {showKeybinds ? (
-              <KeybindsPanel instance={activeInstance} onToast={onToast} />
-            ) : (
-              <>
             {isModpackInst && modpackUpdate && (
               <div className="sk-compat-banner modpack">
                 <div className="sk-compat-banner-left">
@@ -2782,7 +2786,7 @@ export default function InstancesPage({
               </div>
             )}
 
-            {!showKeybinds && selectMode && (
+            {selectMode && (
               <div className="sk-bulk-bar">
                 <div className="sk-bulk-left">
                   <button
@@ -3336,12 +3340,14 @@ export default function InstancesPage({
                 </div>
               )}
             </div>
-              </>
-            )}
           </>
         )}
 
-        {instanceTab !== "Contenido" && (
+        {instanceTab === "Keybinds" && (
+          <KeybindsPanel instance={activeInstance} onToast={onToast} />
+        )}
+
+        {instanceTab !== "Contenido" && instanceTab !== "Keybinds" && (
           <InstanceTabsContent
             instanceId={activeInstance.id}
             tab={instanceTab}

@@ -31,7 +31,7 @@ import "./sk-skins.css";
 import "./splash.css";
 import SplashScreen from "./SplashScreen";
 import NoxenLogo from "./NoxenLogo";
-import { runBootPreload } from "./preloadCache";
+import { bootCache, runBootPreload } from "./preloadCache";
 import HomePage from "./HomePage";
 import InstancesPage, { type InstanceLaunchStatus } from "./InstancesPage";
 import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
@@ -855,6 +855,7 @@ function App() {
               onBack={() => setPage("Home")}
               onToast={msg => showToast(msg)}
               onInstancesUpdated={() => {
+                bootCache.instances = null;
                 refreshPlaytimeAndInstances();
                 refreshFolderIcons();
               }}

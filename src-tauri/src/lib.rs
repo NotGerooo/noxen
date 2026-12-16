@@ -416,6 +416,28 @@ fn load_instances(app: AppHandle) -> Result<Vec<Instance>, String> {
                 true
             });
             if list.len() != before_clean { changed = true; }
+            let mut seen_folders: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for inst in &list {
+                if !inst.id.starts_with("dir-") {
+                    if let Some(ref f) = inst.folder_name {
+                        seen_folders.insert(f.to_ascii_lowercase());
+                    } else if inst.id != "default" {
+                        seen_folders.insert(sanitize_folder_name(&inst.name).to_ascii_lowercase());
+                    }
+                }
+            }
+            let before_dedup = list.len();
+            list.retain(|inst| {
+                if inst.id.starts_with("dir-") {
+                    let f = inst.folder_name.as_deref()
+                        .map(|s| s.to_ascii_lowercase())
+                        .unwrap_or_else(|| sanitize_folder_name(&inst.name).to_ascii_lowercase());
+                    if seen_folders.contains(&f) { return false; }
+                    seen_folders.insert(f);
+                }
+                true
+            });
+            if list.len() != before_dedup { changed = true; }
             if changed {
                 if let Ok(json) = serde_json::to_string_pretty(&list) {
                     let _ = fs::write(&path, json);
@@ -2597,6 +2619,7 @@ async fn install_modrinth_modpack(
     if let Ok(meta_bytes) = serde_json::to_vec_pretty(&folder_meta) {
         let _ = fs::write(game_directory.join("noxen.instance.json"), meta_bytes);
     }
+    let _ = fs::write(game_directory.join(".noxen-installing"), b"1");
     if let Err(e) = fs::rename(&game_directory, &final_dir) {
         let _ = fs::remove_dir_all(&game_directory);
         return Err(format!("No se pudo finalizar carpeta de instancia: {e}"));
@@ -2609,7 +2632,7 @@ async fn install_modrinth_modpack(
         loader: loader.clone(),
         java_path: None,
         icon_preset: Some("amethyst".into()),
-        folder_name: Some(final_folder),
+        folder_name: Some(final_folder.clone()),
         custom_memory_mb: None,
         jvm_args: None,
         custom_window: false,
@@ -2623,8 +2646,10 @@ async fn install_modrinth_modpack(
     };
 
     let mut instances = load_instances(app.clone())?;
+    instances.retain(|i| i.id != new_instance.id && i.folder_name.as_deref().map(|f| !f.eq_ignore_ascii_case(&final_folder)).unwrap_or(true));
     instances.push(new_instance.clone());
     save_instances(app.clone(), instances)?;
+    let _ = fs::remove_file(final_dir.join(".noxen-installing"));
 
     let _ = app.emit("install-progress", "Modpack instalado");
     Ok(ModpackInstallResult {
@@ -3847,6 +3872,7 @@ async fn install_curseforge_modpack(
     if let Ok(meta_bytes) = serde_json::to_vec_pretty(&folder_meta) {
         let _ = fs::write(game_directory.join("noxen.instance.json"), meta_bytes);
     }
+    let _ = fs::write(game_directory.join(".noxen-installing"), b"1");
     if let Err(e) = fs::rename(&game_directory, &final_dir) {
         let _ = fs::remove_dir_all(&game_directory);
         return Err(format!("No se pudo finalizar carpeta de instancia: {e}"));
@@ -3859,7 +3885,7 @@ async fn install_curseforge_modpack(
         loader: loader.clone(),
         java_path: None,
         icon_preset: Some("gold".into()),
-        folder_name: Some(final_folder),
+        folder_name: Some(final_folder.clone()),
         custom_memory_mb: None,
         jvm_args: None,
         custom_window: false,
@@ -3873,8 +3899,10 @@ async fn install_curseforge_modpack(
     };
 
     let mut instances = load_instances(app.clone())?;
+    instances.retain(|i| i.id != new_instance.id && i.folder_name.as_deref().map(|f| !f.eq_ignore_ascii_case(&final_folder)).unwrap_or(true));
     instances.push(new_instance.clone());
     save_instances(app.clone(), instances)?;
+    let _ = fs::remove_file(final_dir.join(".noxen-installing"));
 
     let _ = app.emit("install-progress", "Modpack instalado");
     Ok(ModpackInstallResult {
@@ -4069,10 +4097,10 @@ fn duplicate_instance_directory(
 
     let folder = unique_folder_name(&minecraft, &new_name, None);
     let dst_dir = minecraft.join("instances").join(&folder);
+    fs::create_dir_all(&dst_dir).map_err(|e| e.to_string())?;
+    let _ = fs::write(dst_dir.join(".noxen-installing"), b"1");
     if src_dir.exists() {
         copy_dir_filtered(&src_dir, &dst_dir, source_id == "default")?;
-    } else {
-        fs::create_dir_all(&dst_dir).map_err(|e| e.to_string())?;
     }
 
     let cloned = Instance {
@@ -4082,7 +4110,7 @@ fn duplicate_instance_directory(
         loader: src_inst.loader,
         java_path: src_inst.java_path,
         icon_preset: src_inst.icon_preset,
-        folder_name: Some(folder),
+        folder_name: Some(folder.clone()),
         custom_memory_mb: None,
         jvm_args: None,
         custom_window: false,
@@ -4095,8 +4123,10 @@ fn duplicate_instance_directory(
         last_played_at: None,
     };
     let mut updated = load_instances(app.clone())?;
+    updated.retain(|i| i.id != cloned.id && i.folder_name.as_deref().map(|f| !f.eq_ignore_ascii_case(&folder)).unwrap_or(true));
     updated.push(cloned.clone());
     save_instances(app, updated)?;
+    let _ = fs::remove_file(dst_dir.join(".noxen-installing"));
     Ok(cloned)
 }
 
@@ -4921,10 +4951,12 @@ async fn import_instance_package(
             let _ = fs::write(game_directory.join("icon.png"), bytes);
         }
     }
-
+    let _ = fs::write(game_directory.join(".noxen-installing"), b"1");
     let mut instances = load_instances(app.clone())?;
+    instances.retain(|i| i.id != new_instance.id && new_instance.folder_name.as_deref().map(|nf| i.folder_name.as_deref().map(|f| !f.eq_ignore_ascii_case(nf)).unwrap_or(true)).unwrap_or(true));
     instances.push(new_instance.clone());
     save_instances(app.clone(), instances)?;
+    let _ = fs::remove_file(game_directory.join(".noxen-installing"));
     let new_instance = rename_instance_directory(new_instance.id.clone(), new_instance.name.clone(), app.clone()).unwrap_or(new_instance);
 
     let _ = app.emit("install-progress", "Instancia importada");

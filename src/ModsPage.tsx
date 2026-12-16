@@ -277,6 +277,7 @@ export default function ModsPage({
 }: Props) {
   const initialVersion = version.match(/\d+\.\d+(?:\.\d+)?/)?.[0] ?? "";
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const installingModpackRef = useRef(false);
 
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
   const [contentType, setContentType] = useState<ContentKind>("modpack");
@@ -402,7 +403,8 @@ export default function ModsPage({
   };
 
   const installModpackAuto = async (mod: ModrinthProject) => {
-    if (installingModpackId) return;
+    if (installingModpackRef.current || installingModpackId) return;
+    installingModpackRef.current = true;
     setInstallingModpackId(mod.project_id);
     setInstallingModpackTitle(mod.title);
     setInstallProgressText("Consultando última versión...");
@@ -467,6 +469,7 @@ export default function ModsPage({
       setError(`Error instalando ${mod.title}: ${String(err)}`);
       onToast?.(`Error al instalar ${mod.title}`);
     } finally {
+      installingModpackRef.current = false;
       setInstallingModpackId(null);
       setInstallingModpackTitle("");
       setInstallProgressText("");
@@ -578,7 +581,8 @@ export default function ModsPage({
   const pageNumbers = getPageNumbers(currentPage, totalPages);
 
   const installModpackVersion = async (mod: ModrinthProject, ver: ProjectVersionItem) => {
-    if (installingModpackId) return;
+    if (installingModpackRef.current || installingModpackId) return;
+    installingModpackRef.current = true;
     setInstallingModpackId(mod.project_id);
     setInstallingModpackTitle(mod.title);
     setInstallProgressText(`Instalando ${ver.version_number}...`);
@@ -629,6 +633,7 @@ export default function ModsPage({
     } catch (err) {
       onToast?.(`Error al instalar ${mod.title}: ${String(err)}`);
     } finally {
+      installingModpackRef.current = false;
       setInstallingModpackId(null);
       setInstallingModpackTitle("");
       setInstallProgressText("");
