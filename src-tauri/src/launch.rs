@@ -602,6 +602,35 @@ pub fn instance_installed(
     Ok(find_installed_loader_profile(&minecraft, &version, &loader).is_some())
 }
 
+fn sync_options_fullscreen(game_dir: &Path, fullscreen: bool) {
+    let opts_path = game_dir.join("options.txt");
+    let target_line = if fullscreen { "fullscreen:true" } else { "fullscreen:false" };
+    if opts_path.exists() {
+        if let Ok(content) = fs::read_to_string(&opts_path) {
+            let mut found = false;
+            let mut lines: Vec<String> = content
+                .lines()
+                .map(|ln| {
+                    if ln.starts_with("fullscreen:") {
+                        found = true;
+                        target_line.to_string()
+                    } else {
+                        ln.to_string()
+                    }
+                })
+                .collect();
+            if !found {
+                lines.push(target_line.to_string());
+            }
+            let mut out = lines.join("\n");
+            out.push('\n');
+            let _ = fs::write(&opts_path, out);
+        }
+    } else if fullscreen {
+        let _ = fs::write(&opts_path, "fullscreen:true\n");
+    }
+}
+
 #[tauri::command]
 pub async fn launch_instance(
     version: String,
@@ -896,15 +925,27 @@ pub async fn launch_instance(
         launcher_settings.default_height
     }.clamp(480, 4320);
 
+    sync_options_fullscreen(&game_directory, eff_fullscreen);
     if eff_fullscreen {
+        let mut cleaned_args = Vec::with_capacity(game_args.len());
+        let mut skip_next = false;
+        for arg in game_args {
+            if skip_next { skip_next = false; continue; }
+            if arg == "--width" || arg == "--height" { skip_next = true; continue; }
+            cleaned_args.push(arg);
+        }
+        game_args = cleaned_args;
         if !game_args.iter().any(|a| a == "--fullscreen") {
             game_args.push("--fullscreen".into());
         }
-    } else if !game_args.iter().any(|a| a == "--width") {
-        game_args.push("--width".into());
-        game_args.push(eff_w.to_string());
-        game_args.push("--height".into());
-        game_args.push(eff_h.to_string());
+    } else {
+        game_args.retain(|a| a != "--fullscreen");
+        if !game_args.iter().any(|a| a == "--width") {
+            game_args.push("--width".into());
+            game_args.push(eff_w.to_string());
+            game_args.push("--height".into());
+            game_args.push(eff_h.to_string());
+        }
     }
 
     let inst_java = inst_cfg.as_ref().and_then(|i| i.java_path.as_deref()).map(str::trim).filter(|s| !s.is_empty());

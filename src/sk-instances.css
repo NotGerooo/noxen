@@ -1006,7 +1006,15 @@
   background: var(--nx-card);
   color: var(--nx-text);
   text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.14s ease;
 }
+.sk-action-row-btn:hover:not(:disabled) {
+  border-color: var(--nx-border-strong);
+  background: var(--nx-card-hover);
+  transform: translateY(-1px);
+}
+.sk-action-row-btn:disabled { opacity: 0.5; cursor: wait; }
+.sk-mod-item .sk-switch.on .sk-switch-thumb { transform: translateX(16px); }
 
 .sk-action-badge {
   width: 38px;
