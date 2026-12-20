@@ -9,7 +9,7 @@ use zip::ZipArchive;
 use std::os::windows::process::CommandExt;
 
 const APP_NAME: &str = "Noxen";
-const APP_VERSION: &str = "0.1.3";
+const APP_VERSION: &str = "0.1.5";
 const APP_PUBLISHER: &str = "Noxen";
 const EXE_NAME: &str = "noxen.exe";
 const UNINSTALL_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Noxen";

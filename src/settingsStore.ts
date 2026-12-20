@@ -13,6 +13,8 @@ export interface UiSettings {
   cosmicBg: boolean;
   cosmicPreset: CosmicPreset;
   cosmicIntensity: number;
+  musicEnabled: boolean;
+  musicVolume: number;
   language: string;
   updateChannel: "stable" | "beta";
   launchBehavior: "minimize" | "hide" | "keep";
@@ -73,6 +75,8 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   cosmicBg: true,
   cosmicPreset: "nebula",
   cosmicIntensity: 120,
+  musicEnabled: true,
+  musicVolume: 25,
   language: "es",
   updateChannel: "beta",
   launchBehavior: "minimize",

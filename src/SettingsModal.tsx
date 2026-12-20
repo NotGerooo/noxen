@@ -15,6 +15,7 @@ import {
 import { bootCache } from "./preloadCache";
 import SkSelect from "./SkSelect";
 import { APP_VERSION } from "./appVersion";
+import { ambientMusic } from "./ambientMusic";
 
 type SettingsTab = "general" | "appearance" | "java" | "defaults" | "storage" | "notifications" | "about";
 
@@ -319,6 +320,18 @@ export default function SettingsModal({
                   <div className="sk-setting-row">
                     <div className="sk-setting-copy"><strong>Al iniciar Minecraft</strong><span>Minimiza u oculta el launcher y lo restaura al cerrar el juego</span></div>
                     <SkSelect minWidth={210} value={ui.launchBehavior} onChange={val => updateUi("launchBehavior", val as UiSettings["launchBehavior"])} options={[{ value: "minimize", label: "Minimizar launcher" }, { value: "hide", label: "Ocultar en segundo plano" }, { value: "keep", label: "Mantener abierto" }]} />
+                  </div>
+                </div>
+
+                <span className="sk-section-label">Audio</span>
+                <div className="sk-group-card">
+                  <div className="sk-setting-row">
+                    <div className="sk-setting-copy"><strong>Música de fondo</strong><span>Pads ambient suaves en el menú del launcher</span></div>
+                    <button type="button" className={`sk-switch ${ui.musicEnabled ? "on" : ""}`} onClick={() => { const next = !ui.musicEnabled; updateUi("musicEnabled", next); if (next) { ambientMusic.start(); ambientMusic.fadeTo((ui.musicVolume ?? 25) / 100, 600); } else { ambientMusic.fadeTo(0, 450); } }}><span className="sk-switch-thumb" /></button>
+                  </div>
+                  <div className="sk-setting-row vertical">
+                    <div className="sk-setting-copy"><strong>Volumen de música ({Math.round(ui.musicVolume ?? 25)}%)</strong><span>Ajusta el nivel de la música ambient en vivo</span></div>
+                    <input type="range" min={0} max={100} step={1} value={ui.musicVolume ?? 25} onChange={e => { const vol = Number(e.target.value); updateUi("musicVolume", vol); if (ui.musicEnabled) { if (!ambientMusic.isPlaying() && vol > 0) ambientMusic.start(); ambientMusic.setVolume(vol / 100); } }} style={{ accentColor: ui.accentColor, width: "100%" }} />
                   </div>
                 </div>
 

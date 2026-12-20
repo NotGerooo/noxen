@@ -18,6 +18,8 @@ import {
   Shirt,
   Package,
   Square,
+  Volume2,
+  VolumeX,
   X
 } from "lucide-react";
 import "./App.css";
@@ -41,7 +43,8 @@ import SkinsPage from "./SkinsPage";
 import { extractHeadFromSkin, getActiveAccount, hydrateAccountsFromDisk, isAccountsHydrated, loadAccountsState, saveAccountsState } from "./accountsStore";
 import { getPresetMeta, hydrateCustomIconsFromDisk, loadCustomIcons, saveInstanceCustomIcon } from "./instanceIcons";
 import { hydrateModpackMetaFromDisk } from "./modpackMetaStore";
-import { applyAppearanceToDom, loadUiSettings } from "./settingsStore";
+import { applyAppearanceToDom, loadUiSettings, saveUiSettings } from "./settingsStore";
+import { ambientMusic } from "./ambientMusic";
 import { APP_VERSION } from "./appVersion";
 import { applyPendingSkin } from "./installPrefs";
 
@@ -152,6 +155,8 @@ function App() {
   const [quickTip, setQuickTip] = useState<{ label: string; top: number; left: number } | null>(null);
   const [uiTip, setUiTip] = useState<{ text: string; left: number; top: number; side: "top" | "bottom"; arrowX: number; wrap: boolean } | null>(null);
   const [layoutMode, setLayoutMode] = useState<"modern" | "classic">(() => loadUiSettings().layoutMode);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(() => loadUiSettings().musicEnabled ?? true);
+  const mcRunningRef = useRef(false);
   const [news, setNews] = useState<NewsItem[]>(FALLBACK_NEWS);
   const [toast, setToast] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
@@ -202,21 +207,34 @@ function App() {
     void hydrateCustomIconsFromDisk().then(icons => { if (active) { setCustomIcons(icons); refreshFolderIcons(); } });
     void hydrateModpackMetaFromDisk();
     let active = true;
+    let mcStopTimer: number | undefined;
     const unlisteners: (() => void)[] = [];
     void listen<{ instanceId: string }>("minecraft-running", event => {
       if (!active) return;
       const id = event.payload?.instanceId;
       if (!id) return;
+      mcRunningRef.current = true;
+      if (mcStopTimer) window.clearTimeout(mcStopTimer);
+      ambientMusic.fadeTo(0, 500);
+      mcStopTimer = window.setTimeout(() => { if (mcRunningRef.current) ambientMusic.stop(); }, 540);
       setLaunchStatus({ instanceId: id, phase: "running", label: "En ejecución" });
     }).then(fn => { if (active) unlisteners.push(fn); else fn(); });
     void listen<{ instanceId: string; code: number | null; crashed: boolean }>("minecraft-exited", event => {
       if (!active) return;
       const { instanceId, code, crashed } = event.payload || {};
+      mcRunningRef.current = false;
+      if (mcStopTimer) { window.clearTimeout(mcStopTimer); mcStopTimer = undefined; }
       setLaunchStatus(prev => (prev && prev.instanceId === instanceId ? null : prev));
       if (crashed && code !== null && code !== 0) {
         showToast(`La instancia cerró con error (código ${code})`, true);
       }
       const curUi = loadUiSettings();
+      if (curUi.musicEnabled && !document.hidden) {
+        const vol = (curUi.musicVolume ?? 25) / 100;
+        ambientMusic.setVolume(vol);
+        if (!ambientMusic.isPlaying()) ambientMusic.start();
+        ambientMusic.fadeTo(vol, 1200);
+      }
       if (curUi.launchBehavior === "hide" || curUi.launchBehavior === "minimize") {
         const win = getCurrentWindow();
         void win.unminimize().then(() => win.show()).then(() => win.setFocus()).catch(() => {});
@@ -231,6 +249,7 @@ function App() {
     }).then(fn => { if (active) unlisteners.push(fn); else fn(); });
     return () => {
       active = false;
+      if (mcStopTimer) window.clearTimeout(mcStopTimer);
       unlisteners.forEach(fn => fn());
     };
   }, []);
@@ -394,6 +413,46 @@ function App() {
   const [splashProgress, setSplashProgress] = useState(18);
   const [splashStatus, setSplashStatus] = useState("Iniciando NOXEN...");
 
+  useEffect(() => {
+    if (splashVisible) return;
+    let hideTimer: number | undefined;
+    const syncMusic = () => {
+      const cur = loadUiSettings();
+      setMusicEnabled(cur.musicEnabled ?? true);
+      const vol = (cur.musicVolume ?? 25) / 100;
+      if (cur.musicEnabled && !mcRunningRef.current && !document.hidden) {
+        if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = undefined; }
+        ambientMusic.setVolume(vol);
+        if (!ambientMusic.isPlaying()) ambientMusic.start();
+        else ambientMusic.fadeTo(vol, 700);
+      } else {
+        ambientMusic.fadeTo(0, 400);
+        if (hideTimer) window.clearTimeout(hideTimer);
+        hideTimer = window.setTimeout(() => {
+          const latest = loadUiSettings();
+          if (!latest.musicEnabled || mcRunningRef.current || document.hidden) ambientMusic.stop();
+        }, 430);
+      }
+    };
+    syncMusic();
+    document.addEventListener("visibilitychange", syncMusic);
+    window.addEventListener("noxen-settings-updated", syncMusic);
+    return () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      document.removeEventListener("visibilitychange", syncMusic);
+      window.removeEventListener("noxen-settings-updated", syncMusic);
+      ambientMusic.stop();
+    };
+  }, [splashVisible]);
+
+  const handleToggleMusic = () => {
+    const cur = loadUiSettings();
+    const next = !(cur.musicEnabled ?? true);
+    saveUiSettings({ ...cur, musicEnabled: next });
+    setMusicEnabled(next);
+    window.dispatchEvent(new CustomEvent("noxen-settings-updated"));
+  };
+
   const showToast = (message: string, force = false) => {
     const ui = loadUiSettings();
     if (!force && !ui.notifyToasts) return;
@@ -475,6 +534,10 @@ function App() {
     const bootUi = loadUiSettings();
     applyAppearanceToDom(bootUi);
     if (bootUi.startMaximized ?? true) { getCurrentWindow().maximize().catch(() => {}); }
+    if (bootUi.musicEnabled ?? true) {
+      ambientMusic.setVolume((bootUi.musicVolume ?? 25) / 100);
+      ambientMusic.playBootChime();
+    }
 
     const preload = async () => {
       const startedAt = performance.now();
@@ -708,6 +771,15 @@ function App() {
         <div className="sk-header-drag" data-tauri-drag-region />
 
         <div className="sk-header-right">
+          <button
+            className="sk-header-btn"
+            onClick={handleToggleMusic}
+            title={musicEnabled ? "Silenciar música ambient" : "Activar música ambient"}
+            aria-label={musicEnabled ? "Silenciar música ambient" : "Activar música ambient"}
+            aria-pressed={musicEnabled}
+          >
+            {musicEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </button>
           <button
             className="sk-header-btn"
             disabled={reportingDiag}
@@ -1058,7 +1130,10 @@ function App() {
             });
           }}
           onClose={() => {
-            setLayoutMode(loadUiSettings().layoutMode);
+            const saved = loadUiSettings();
+            setLayoutMode(saved.layoutMode);
+            setMusicEnabled(saved.musicEnabled ?? true);
+            window.dispatchEvent(new CustomEvent("noxen-settings-updated"));
             setSettingsOpen(false);
           }}
           onToast={msg => {
