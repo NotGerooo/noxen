@@ -161,6 +161,7 @@ pub struct ModrinthProject {
     pub gallery: Vec<String>,
     pub featured_gallery: Option<String>,
     pub author: String,
+    pub author_avatar: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -240,6 +241,14 @@ pub struct FetchedPlayerSkin {
 pub struct CurseForgeProjectDetails {
     pub description_html: String,
     pub gallery: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CurseForgeCategory {
+    pub id: u32,
+    pub name: String,
+    pub slug: String,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Serialize)]

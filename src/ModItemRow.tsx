@@ -18,6 +18,7 @@ export type ModItemRowProps = {
   onMoveInFolder: (folderId: string, itemKey: string, dir: -1 | 1) => void;
   onOpenChangeVersion: (item: InstalledContentItem) => void;
   onOpenExternalPage: (item: InstalledContentItem) => void;
+  onOpenModDetail?: (item: InstalledContentItem) => void;
   onToggleEnabled: (item: InstalledContentItem) => void;
   onRemoveFromFolder: (folderId: string, itemKey: string) => void;
   onRemoveItem: (item: InstalledContentItem) => void;
@@ -27,7 +28,7 @@ function ModItemRowComponent({
   item, itemKey, selectMode, checked, incompatible, compatReason, unusedLibrary, pendingUpdate,
   isUpdatingThis, updatingAll, refreshingMods, enrichingIcons, folderId, folderIndex,
   folderTotal, isDraggingThis, dropPosition, onStartPointerDrag, onToggleSelect,
-  onApplyUpdate, onMoveInFolder, onOpenChangeVersion, onOpenExternalPage,
+  onApplyUpdate, onMoveInFolder, onOpenChangeVersion, onOpenExternalPage, onOpenModDetail,
   onToggleEnabled, onRemoveFromFolder, onRemoveItem
 }: ModItemRowProps) {
   const itemSource = getItemSource(item);
@@ -56,7 +57,17 @@ function ModItemRowComponent({
         </div>
         <div className="sk-mod-copy">
           <div className="sk-mod-title-line">
-            <strong>{item.name}</strong>
+            <button
+              type="button"
+              className="sk-mod-title-btn"
+              onClick={e => {
+                e.stopPropagation();
+                onOpenModDetail?.(item);
+              }}
+              title="Ver detalles del mod"
+            >
+              {item.name}
+            </button>
             <span className="sk-mod-ver-pill">{item.versionLabel}</span>
             {unusedLibrary && <span className="sk-mod-unused-lib-pill" title="Librería sin uso: ningún otro mod activo en esta instancia requiere esta librería"><TriangleAlert size={11} /> Librería sin uso</span>}
             {incompatible && <span className="sk-mod-incompat-pill"><TriangleAlert size={11} /> Incompatible</span>}

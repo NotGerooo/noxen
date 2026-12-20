@@ -70,6 +70,74 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   ]);
 }
 
+export function installedItemKey(item: Pick<InstalledContentItem, "type" | "fileName">): string {
+  const cleanFile = (item.fileName || "").replace(/\.disabled$/i, "").toLowerCase();
+  return `${item.type}:${cleanFile}`;
+}
+
+export function dedupeInstalled(list: InstalledContentItem[]): InstalledContentItem[] {
+  if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
+  const seen = new Map<string, InstalledContentItem>();
+  const metaScore = (it: InstalledContentItem): number =>
+    (it.projectId ? 2 : 0) +
+    (it.curseforgeId ? 2 : 0) +
+    (it.iconUrl ? 1 : 0) +
+    (it.versionId ? 1 : 0) +
+    (it.author && it.author !== "Local" ? 1 : 0) +
+    (it.description && it.description !== "Incluido en el modpack" ? 1 : 0);
+  for (const item of list) {
+    if (!item || !item.fileName) continue;
+    const key = installedItemKey(item);
+    const prev = seen.get(key);
+    if (!prev) {
+      seen.set(key, item);
+      continue;
+    }
+    const primary = metaScore(item) >= metaScore(prev) ? item : prev;
+    const secondary = primary === item ? prev : item;
+    seen.set(key, {
+      ...secondary,
+      ...primary,
+      iconUrl: primary.iconUrl || secondary.iconUrl,
+      projectId: primary.projectId || secondary.projectId,
+      curseforgeId: primary.curseforgeId || secondary.curseforgeId,
+      versionId: primary.versionId || secondary.versionId,
+      slug: primary.slug || secondary.slug,
+      sha1: primary.sha1 || secondary.sha1,
+      source: primary.source || secondary.source,
+      categories: primary.categories ?? secondary.categories,
+      requiredProjectIds: primary.requiredProjectIds ?? secondary.requiredProjectIds
+    });
+  }
+  return Array.from(seen.values());
+}
+
+export function dedupeInstalledMap(
+  rawMap: Record<string, InstalledContentItem[]>
+): Record<string, InstalledContentItem[]> {
+  const out: Record<string, InstalledContentItem[]> = {};
+  if (!rawMap || typeof rawMap !== "object") return out;
+  for (const [instId, list] of Object.entries(rawMap)) {
+    out[instId] = dedupeInstalled(Array.isArray(list) ? list : []);
+  }
+  return out;
+}
+
+export function upsertInstalledItem(
+  list: InstalledContentItem[],
+  newItem: InstalledContentItem
+): InstalledContentItem[] {
+  const key = installedItemKey(newItem);
+  const deduped = dedupeInstalled(list);
+  const existingIdx = deduped.findIndex(it => installedItemKey(it) === key);
+  if (existingIdx >= 0) {
+    const next = [...deduped];
+    next[existingIdx] = newItem;
+    return next;
+  }
+  return [newItem, ...deduped];
+}
+
 export async function runBootPreload(opts: {
   selectedName: string;
   onProgress: (pct: number, status: string) => void;
@@ -96,7 +164,7 @@ export async function runBootPreload(opts: {
 
   let storedMap: Record<string, InstalledContentItem[]> = {};
   try {
-    storedMap = JSON.parse(localStorage.getItem("noxen-instance-content") || "{}");
+    storedMap = dedupeInstalledMap(JSON.parse(localStorage.getItem("noxen-instance-content") || "{}"));
   } catch {
     storedMap = {};
   }
@@ -122,24 +190,32 @@ export async function runBootPreload(opts: {
       bootCache.syncedAt[instId] = now;
       if (diskMods.length === 0) continue;
 
-      const current = storedMap[instId] ?? [];
+      const current = dedupeInstalled(storedMap[instId] ?? []);
       const byBase = new Map<string, InstalledContentItem>();
       const byPrefix = new Map<string, InstalledContentItem>();
       current.forEach(it => {
-        const base = it.fileName.replace(/\.disabled$/i, "").toLowerCase();
-        byBase.set(base, it);
+        const itemKey = installedItemKey(it);
+        if (!byBase.has(itemKey)) byBase.set(itemKey, it);
         const pfx = (it.slug || it.name).toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (pfx) byPrefix.set(pfx, it);
+        if (pfx) {
+          const typedPfx = `${it.type}:${pfx}`;
+          if (!byPrefix.has(typedPfx)) byPrefix.set(typedPfx, it);
+        }
       });
 
       const used = new Set<string>();
       const merged: InstalledContentItem[] = diskMods.map(dm => {
         const base = dm.file_name.replace(/\.disabled$/i, "").toLowerCase();
-        let existing = byBase.get(base);
+        const itemKey = `${dm.content_type}:${base}`;
+        const baseCand = byBase.get(itemKey);
+        let existing = baseCand && !used.has(baseCand.id) ? baseCand : undefined;
         if (!existing) {
           const cleanBase = base.replace(/\.(jar|zip)$/i, "").replace(/[^a-z0-9]/g, "");
-          for (const [pfx, cand] of byPrefix.entries()) {
-            if (!used.has(cand.id) && pfx.length >= 3 && cleanBase.startsWith(pfx)) {
+          for (const [typedPfx, cand] of byPrefix.entries()) {
+            const sep = typedPfx.indexOf(":");
+            const candType = typedPfx.slice(0, sep);
+            const pfx = typedPfx.slice(sep + 1);
+            if (candType === dm.content_type && !used.has(cand.id) && pfx.length >= 3 && cleanBase.startsWith(pfx)) {
               existing = cand;
               break;
             }
@@ -263,7 +339,7 @@ export async function runBootPreload(opts: {
     }
 
     try {
-      localStorage.setItem("noxen-instance-content", JSON.stringify(storedMap));
+      localStorage.setItem("noxen-instance-content", JSON.stringify(dedupeInstalledMap(storedMap)));
       window.dispatchEvent(new Event("noxen-content-updated"));
     } catch {
       // Ignora límite de storage
@@ -409,7 +485,7 @@ export async function runBootPreload(opts: {
         bootCache.updatesByInstance[primary.id] = nextUpdates;
         bootCache.updatesCheckedAt[primary.id] = Date.now();
         try {
-          localStorage.setItem("noxen-instance-content", JSON.stringify(storedMap));
+          localStorage.setItem("noxen-instance-content", JSON.stringify(dedupeInstalledMap(storedMap)));
           window.dispatchEvent(new Event("noxen-content-updated"));
         } catch {}
       }

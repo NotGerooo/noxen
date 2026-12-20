@@ -9,7 +9,7 @@
     <style>
       html, body {
         margin: 0;
-        background: #08080e;
+        background: #0a0a18;
         color: #f3f4f8;
         overflow: hidden;
       }
@@ -19,21 +19,25 @@
         z-index: 9999;
         display: grid;
         place-items: center;
-        background: radial-gradient(circle at 50% 42%, rgba(124, 92, 255, 0.16), #08080e 65%);
+        background: #0a0a18;
       }
       #nx-boot-splash svg {
         display: block;
-        filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.65));
       }
     </style>
   </head>
   <body>
     <div id="nx-boot-splash">
       <svg width="84" height="84" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="22,26 38,26 78,74 62,74" fill="#7c5cff" />
-        <rect x="22" y="26" width="16" height="60" fill="#ece8ff" />
-        <rect x="62" y="14" width="16" height="60" fill="#4c82ff" />
-        <rect x="62" y="80" width="16" height="6" fill="#ece8ff" />
+        <defs>
+          <linearGradient id="nx-boot-grad" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#5b21b6" />
+            <stop offset="50%" stop-color="#7c3aed" />
+            <stop offset="100%" stop-color="#38bdf8" />
+          </linearGradient>
+        </defs>
+        <rect x="4" y="4" width="92" height="92" rx="22" fill="url(#nx-boot-grad)" />
+        <polyline points="33,77 33,23 67,77 67,23" fill="none" stroke="#ffffff" stroke-width="10.5" stroke-linejoin="bevel" stroke-linecap="butt" />
       </svg>
     </div>
     <div id="root"></div>

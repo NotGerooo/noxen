@@ -9,6 +9,234 @@ use crate::models::*;
 use crate::utils::*;
 use crate::instances::{delete_instance_directory, load_instances, save_instances};
 
+fn api_http_client() -> &'static reqwest::Client {
+    static API_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    API_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(15))
+            .pool_max_idle_per_host(10)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+fn cf_uses_proxy(api_key: &Option<String>) -> bool {
+    !matches!(api_key.as_deref(), Some(k) if !k.trim().is_empty())
+}
+
+fn cf_categories_cache() -> &'static std::sync::Mutex<std::collections::HashMap<u32, Vec<CurseForgeCategory>>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, Vec<CurseForgeCategory>>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn cf_search_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn cf_search_cache_get(key: &str) -> Option<serde_json::Value> {
+    let mut map = cf_search_cache().lock().ok()?;
+    let ttl = std::time::Duration::from_secs(60);
+    let hit = match map.get(key) {
+        Some((stored_at, val)) if stored_at.elapsed() < ttl => Some(val.clone()),
+        _ => None,
+    };
+    if hit.is_none() {
+        map.remove(key);
+    }
+    hit
+}
+
+fn cf_search_cache_put(key: String, val: serde_json::Value) {
+    if let Ok(mut map) = cf_search_cache().lock() {
+        let ttl = std::time::Duration::from_secs(60);
+        map.retain(|_, (stored_at, _)| stored_at.elapsed() < ttl);
+        if map.len() >= 64 {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, (stored_at, _))| *stored_at)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        map.insert(key, (std::time::Instant::now(), val));
+    }
+}
+
+fn format_http_status_error(status: reqwest::StatusCode, source_label: &str, using_cf_proxy: bool) -> String {
+    let code = status.as_u16();
+    if using_cf_proxy {
+        match code {
+            429 => "El proxy publico de CurseForge (api.curse.tools) alcanzo el limite de peticiones (HTTP 429). Espera unos segundos y reintenta, usa Modrinth o anade tu propia API key de CurseForge en Ajustes.".to_string(),
+            401 | 403 => format!("El proxy publico de CurseForge (api.curse.tools) rechazo la solicitud (HTTP {}). Prueba Modrinth o anade tu propia API key de CurseForge en Ajustes.", code),
+            500..=599 => format!("El proxy publico de CurseForge (api.curse.tools) no esta disponible temporalmente (HTTP {}). Reintenta en unos segundos, usa Modrinth o anade tu API key en Ajustes.", code),
+            _ => format!("El proxy publico de CurseForge (api.curse.tools) devolvio un error (HTTP {}). Prueba Modrinth o anade tu API key de CurseForge en Ajustes.", code),
+        }
+    } else if source_label == "CurseForge" {
+        match code {
+            401 | 403 => format!("Tu API key de CurseForge fue rechazada (HTTP {}). Verifica que sea valida en Ajustes.", code),
+            429 => "CurseForge alcanzo el limite de peticiones (HTTP 429). Espera unos segundos y reintenta.".to_string(),
+            500..=599 => format!("Los servidores de CurseForge estan experimentando fallos (HTTP {}). Intenta de nuevo mas tarde.", code),
+            _ => format!("CurseForge devolvio un error (HTTP {}).", code),
+        }
+    } else {
+        match code {
+            429 => format!("{} alcanzo el limite de peticiones (HTTP 429). Espera unos segundos y reintenta.", source_label),
+            500..=599 => format!("Los servidores de {} no estan disponibles temporalmente (HTTP {}). Intenta de nuevo mas tarde.", source_label, code),
+            _ => format!("{} devolvio un error (HTTP {}).", source_label, code),
+        }
+    }
+}
+
+fn format_request_error(err: &reqwest::Error, source_label: &str, using_cf_proxy: bool) -> String {
+    if using_cf_proxy {
+        if err.is_timeout() {
+            "El proxy publico de CurseForge (api.curse.tools) tardo demasiado en responder (timeout). Reintenta, usa Modrinth o anade tu API key en Ajustes.".to_string()
+        } else if err.is_connect() {
+            "No se pudo conectar con el proxy publico de CurseForge (api.curse.tools). Revisa tu conexion, usa Modrinth o anade tu API key en Ajustes.".to_string()
+        } else {
+            format!("Error al consultar el proxy de CurseForge (api.curse.tools): {}. Prueba Modrinth o anade tu API key en Ajustes.", err)
+        }
+    } else if err.is_timeout() {
+        format!("{} tardo demasiado en responder (timeout). Intenta de nuevo.", source_label)
+    } else if err.is_connect() {
+        format!("No se pudo conectar con {}. Revisa tu conexion a internet.", source_label)
+    } else {
+        format!("Error conectando con {}: {}", source_label, err)
+    }
+}
+
+async fn send_json_with_retry<F>(
+    mut make_request: F,
+    source_label: &str,
+    using_cf_proxy: bool,
+) -> Result<serde_json::Value, String>
+where
+    F: FnMut() -> reqwest::RequestBuilder,
+{
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        match make_request().send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    return resp
+                        .json::<serde_json::Value>()
+                        .await
+                        .map_err(|e| format!("Respuesta JSON invalida de {}: {}", source_label, e));
+                }
+                let retryable = status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error();
+                if retryable && attempt == 0 {
+                    let wait_ms = resp
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .map(|secs| secs.saturating_mul(1000).clamp(600, 2500))
+                        .unwrap_or(600);
+                    drop(resp);
+                    tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                    continue;
+                }
+                last_err = format_http_status_error(status, source_label, using_cf_proxy);
+                break;
+            }
+            Err(err) => {
+                if err.is_timeout() && attempt == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                    continue;
+                }
+                last_err = format_request_error(&err, source_label, using_cf_proxy);
+                break;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+#[tauri::command]
+pub async fn get_curseforge_categories(
+    class_id: u32,
+    api_key: Option<String>,
+) -> Result<Vec<CurseForgeCategory>, String> {
+    if let Ok(map) = cf_categories_cache().lock() {
+        if let Some(cached) = map.get(&class_id) {
+            return Ok(cached.clone());
+        }
+    }
+
+    let using_proxy = cf_uses_proxy(&api_key);
+    let url = format!("{}/categories", cf_base_url(&api_key));
+    let params = [
+        ("gameId", "432".to_string()),
+        ("classId", class_id.to_string()),
+    ];
+
+    let response = send_json_with_retry(
+        || {
+            cf_apply_auth(
+                api_http_client()
+                    .get(&url)
+                    .header("Accept", "application/json")
+                    .query(&params),
+                &api_key,
+            )
+        },
+        "CurseForge",
+        using_proxy,
+    )
+    .await?;
+
+    let entries = response["data"]
+        .as_array()
+        .ok_or("Respuesta invalida de categorias de CurseForge")?;
+
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut categories = Vec::new();
+    for item in entries {
+        if item["isClass"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(raw_id) = item["id"].as_u64() else {
+            continue;
+        };
+        let Ok(id) = u32::try_from(raw_id) else {
+            continue;
+        };
+        if id == 0 || !seen_ids.insert(id) {
+            continue;
+        }
+        let name = item["name"].as_str().unwrap_or_default().trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let slug = item["slug"].as_str().unwrap_or_default().to_string();
+        let icon_url = item["iconUrl"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        categories.push(CurseForgeCategory {
+            id,
+            name,
+            slug,
+            icon_url,
+        });
+    }
+
+    categories.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    if !categories.is_empty() {
+        if let Ok(mut map) = cf_categories_cache().lock() {
+            map.insert(class_id, categories.clone());
+        }
+    }
+
+    Ok(categories)
+}
+
 #[tauri::command]
 pub async fn search_modrinth_mods(
     client: tauri::State<'_, reqwest::Client>,
@@ -108,6 +336,7 @@ pub async fn search_modrinth_mods(
             .unwrap_or_default(),
         featured_gallery: item["featured_gallery"].as_str().map(String::from),
         author: item["author"].as_str().unwrap_or("Desconocido").to_string(),
+        author_avatar: None,
     }).collect();
 
     Ok(projects)
@@ -115,25 +344,32 @@ pub async fn search_modrinth_mods(
 
 #[tauri::command]
 pub async fn search_modrinth_paged(
-    client: tauri::State<'_, reqwest::Client>,
     project_type: Option<String>,
     query: String,
     versions: Vec<String>,
     loaders: Vec<String>,
     categories: Vec<String>,
+    environments: Option<Vec<String>>,
+    open_source: Option<bool>,
     sort_index: String,
     offset: Option<u32>,
     limit: Option<u32>,
 ) -> Result<ModrinthSearchResponse, String> {
-    let ptype = match project_type.as_deref() {
-        Some("modpack") => "modpack",
-        Some("resourcepack") => "resourcepack",
-        Some("datapack") => "datapack",
-        Some("shader") => "shader",
-        _ => "mod",
-    };
-
-    let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", ptype)]];
+    let mut facets: Vec<Vec<String>> = Vec::new();
+    if let Some(raw_ptype) = project_type.as_deref().map(str::trim) {
+        let ptype = match raw_ptype {
+            "" => None,
+            "modpack" => Some("modpack"),
+            "resourcepack" => Some("resourcepack"),
+            "datapack" => Some("datapack"),
+            "shader" => Some("shader"),
+            "mod" => Some("mod"),
+            _ => Some("mod"),
+        };
+        if let Some(pt) = ptype {
+            facets.push(vec![format!("project_type:{}", pt)]);
+        }
+    }
     if !versions.is_empty() {
         facets.push(versions.iter().map(|v| format!("versions:{}", v)).collect());
     }
@@ -143,8 +379,26 @@ pub async fn search_modrinth_paged(
     if !categories.is_empty() {
         facets.push(categories.iter().map(|v| format!("categories:{}", v)).collect());
     }
+    if let Some(envs) = environments {
+        let clean_envs: Vec<String> = envs
+            .into_iter()
+            .map(|e| e.trim().to_lowercase())
+            .filter(|e| matches!(e.as_str(), "client" | "server"))
+            .map(|e| format!("environment:{}", e))
+            .collect();
+        if !clean_envs.is_empty() {
+            facets.push(clean_envs);
+        }
+    }
+    if open_source == Some(true) {
+        facets.push(vec!["open_source:true".to_string()]);
+    }
 
-    let facets_json = serde_json::to_string(&facets).map_err(|e| e.to_string())?;
+    let facets_json = if facets.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(&facets).map_err(|e| e.to_string())?
+    };
     let index = match sort_index.as_str() {
         "downloads" => "downloads",
         "follows" => "follows",
@@ -156,19 +410,27 @@ pub async fn search_modrinth_paged(
     let limit_str = limit.unwrap_or(21).clamp(1, 50).to_string();
     let offset_str = offset.unwrap_or(0).to_string();
 
-    let response: serde_json::Value = client
-        .get("https://api.modrinth.com/v2/search")
-        .query(&[
-            ("query", query.as_str()),
-            ("facets", facets_json.as_str()),
-            ("limit", limit_str.as_str()),
-            ("offset", offset_str.as_str()),
-            ("index", index),
-        ])
-        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
+    let mut query_params: Vec<(&str, &str)> = vec![
+        ("query", query.as_str()),
+        ("limit", limit_str.as_str()),
+        ("offset", offset_str.as_str()),
+        ("index", index),
+    ];
+    if !facets_json.is_empty() {
+        query_params.push(("facets", facets_json.as_str()));
+    }
+
+    let response = send_json_with_retry(
+        || {
+            api_http_client()
+                .get("https://api.modrinth.com/v2/search")
+                .header("Accept", "application/json")
+                .query(&query_params)
+        },
+        "Modrinth",
+        false,
+    )
+    .await?;
 
     let hits_arr = response["hits"]
         .as_array()
@@ -189,6 +451,7 @@ pub async fn search_modrinth_paged(
             .unwrap_or_default(),
         featured_gallery: item["featured_gallery"].as_str().map(String::from),
         author: item["author"].as_str().unwrap_or("Desconocido").to_string(),
+        author_avatar: None,
     }).collect();
 
     let total_hits = response["total_hits"].as_u64().unwrap_or(0);
@@ -198,7 +461,6 @@ pub async fn search_modrinth_paged(
 
 #[tauri::command]
 pub async fn get_modrinth_versions(
-    client: tauri::State<'_, reqwest::Client>,
     project_id: String,
 ) -> Result<Vec<ModrinthVersionInfo>, String> {
     if project_id.is_empty()
@@ -209,12 +471,16 @@ pub async fn get_modrinth_versions(
 
     let url = format!("https://api.modrinth.com/v2/project/{}/version", project_id);
 
-    let response: serde_json::Value = client
-        .get(&url)
-        .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
+    let response = send_json_with_retry(
+        || {
+            api_http_client()
+                .get(&url)
+                .header("Accept", "application/json")
+        },
+        "Modrinth",
+        false,
+    )
+    .await?;
 
     let entries = response.as_array()
         .ok_or("Respuesta de versiones inválida")?;
@@ -707,22 +973,24 @@ pub(crate) fn swap_modpack_into_instance(
 
 #[tauri::command]
 pub async fn search_curseforge_paged(
-    client: tauri::State<'_, reqwest::Client>,
     project_type: Option<String>,
     query: String,
     versions: Vec<String>,
     loaders: Vec<String>,
+    category_ids: Option<Vec<u32>>,
     sort_index: String,
     offset: Option<u32>,
     limit: Option<u32>,
     api_key: Option<String>,
 ) -> Result<ModrinthSearchResponse, String> {
-    let class_id = match project_type.as_deref() {
-        Some("modpack") => "4471",
-        Some("resourcepack") => "12",
-        Some("shader") => "6552",
-        Some("datapack") => "6945",
-        _ => "6",
+    let class_id = match project_type.as_deref().map(str::trim) {
+        Some("mod") => Some("6"),
+        Some("modpack") => Some("4471"),
+        Some("resourcepack") => Some("12"),
+        Some("shader") => Some("6552"),
+        Some("datapack") => Some("6945"),
+        None | Some("") => None,
+        Some(_) => Some("6"),
     };
 
     let sort_field = match sort_index.as_str() {
@@ -735,13 +1003,15 @@ pub async fn search_curseforge_paged(
 
     let mut params: Vec<(&str, String)> = vec![
         ("gameId", "432".into()),
-        ("classId", class_id.into()),
         ("sortField", sort_field.into()),
         ("sortOrder", "desc".into()),
         ("index", offset.unwrap_or(0).to_string()),
         ("pageSize", limit.unwrap_or(21).clamp(1, 50).to_string()),
     ];
 
+    if let Some(cid) = class_id {
+        params.push(("classId", cid.into()));
+    }
     if !query.trim().is_empty() {
         params.push(("searchFilter", query.trim().to_string()));
     }
@@ -750,8 +1020,27 @@ pub async fn search_curseforge_paged(
             params.push(("gameVersion", v.trim().to_string()));
         }
     }
-    if let Some(ld) = loaders.first() {
-        let cf_loader = match ld.to_lowercase().as_str() {
+    if let Some(cats) = category_ids {
+        let mut clean_ids: Vec<u32> = Vec::new();
+        for cat_id in cats {
+            if cat_id > 0 && !clean_ids.contains(&cat_id) {
+                clean_ids.push(cat_id);
+            }
+            if clean_ids.len() >= 10 {
+                break;
+            }
+        }
+        if clean_ids.len() == 1 {
+            params.push(("categoryId", clean_ids[0].to_string()));
+        } else if clean_ids.len() > 1 {
+            let joined = clean_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+            params.push(("categoryIds", format!("[{}]", joined)));
+        }
+    }
+
+    let mut cf_loaders: Vec<&str> = Vec::new();
+    for ld in &loaders {
+        let cf_loader = match ld.trim().to_lowercase().as_str() {
             "forge" => Some("1"),
             "fabric" => Some("4"),
             "quilt" => Some("5"),
@@ -759,26 +1048,63 @@ pub async fn search_curseforge_paged(
             _ => None,
         };
         if let Some(code) = cf_loader {
-            params.push(("modLoaderType", code.into()));
+            if !cf_loaders.contains(&code) {
+                cf_loaders.push(code);
+            }
+        }
+        if cf_loaders.len() >= 5 {
+            break;
         }
     }
+    if cf_loaders.len() == 1 {
+        params.push(("modLoaderType", cf_loaders[0].into()));
+    } else if cf_loaders.len() > 1 {
+        params.push(("modLoaderTypes", format!("[{}]", cf_loaders.join(","))));
+    }
 
+    let using_proxy = cf_uses_proxy(&api_key);
     let url = format!("{}/mods/search", cf_base_url(&api_key));
-    let response: serde_json::Value = cf_apply_auth(client.get(&url).query(&params), &api_key)
-        .send().await.map_err(|e| format!("Error conectando con CurseForge: {}", e))?
-        .error_for_status().map_err(|e| format!("CurseForge devolvió error ({}). Puedes probar Modrinth o añadir tu API key en Ajustes.", e))?
-        .json().await.map_err(|e| e.to_string())?;
+    let cache_key = format!(
+        "{}|{}",
+        url,
+        params.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("&")
+    );
+
+    let response = if let Some(cached) = cf_search_cache_get(&cache_key) {
+        cached
+    } else {
+        let fetched = send_json_with_retry(
+            || {
+                cf_apply_auth(
+                    api_http_client()
+                        .get(&url)
+                        .header("Accept", "application/json")
+                        .query(&params),
+                    &api_key,
+                )
+            },
+            "CurseForge",
+            using_proxy,
+        )
+        .await?;
+        cf_search_cache_put(cache_key, fetched.clone());
+        fetched
+    };
 
     let data = response["data"].as_array().ok_or("Respuesta inválida de CurseForge")?;
     let hits = data.iter().map(|item| {
         let screenshots = item["screenshots"].as_array()
             .map(|arr| arr.iter().filter_map(|s| s["thumbnailUrl"].as_str().or_else(|| s["url"].as_str()).map(String::from)).collect::<Vec<_>>())
             .unwrap_or_default();
-        let author = item["authors"].as_array()
-            .and_then(|a| a.first())
+        let first_author = item["authors"].as_array().and_then(|a| a.first());
+        let author = first_author
             .and_then(|a| a["name"].as_str())
             .unwrap_or("CurseForge")
             .to_string();
+        let author_avatar = first_author
+            .and_then(|a| a["avatarUrl"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         let cats = item["categories"].as_array()
             .map(|arr| arr.iter().filter_map(|c| c["name"].as_str().map(String::from)).collect())
             .unwrap_or_default();
@@ -794,6 +1120,7 @@ pub async fn search_curseforge_paged(
             featured_gallery: screenshots.first().cloned(),
             gallery: screenshots,
             author,
+            author_avatar,
         }
     }).collect();
 
@@ -803,7 +1130,6 @@ pub async fn search_curseforge_paged(
 
 #[tauri::command]
 pub async fn get_curseforge_versions(
-    client: tauri::State<'_, reqwest::Client>,
     project_id: String,
     api_key: Option<String>,
 ) -> Result<Vec<ModrinthVersionInfo>, String> {
@@ -811,11 +1137,23 @@ pub async fn get_curseforge_versions(
         return Err("ID de proyecto CurseForge inválido".into());
     }
 
+    let using_proxy = cf_uses_proxy(&api_key);
     let url = format!("{}/mods/{}/files", cf_base_url(&api_key), project_id);
-    let response: serde_json::Value = cf_apply_auth(client.get(&url).query(&[("pageSize", "50")]), &api_key)
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
+    let params = [("pageSize", "50")];
+    let response = send_json_with_retry(
+        || {
+            cf_apply_auth(
+                api_http_client()
+                    .get(&url)
+                    .header("Accept", "application/json")
+                    .query(&params),
+                &api_key,
+            )
+        },
+        "CurseForge",
+        using_proxy,
+    )
+    .await?;
 
     let entries = response["data"].as_array().ok_or("Sin archivos disponibles en CurseForge")?;
     let versions = entries.iter().map(|item| {

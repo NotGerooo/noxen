@@ -47,6 +47,7 @@ import CreateInstanceModal, { type ImportedInstanceResult } from "./CreateInstan
 import SkSelect from "./SkSelect";
 import IconPickerModal from "./IconPickerModal";
 import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
+import ProjectDetailView, { type ProjectDetailInput, type ProjectVersionItem } from "./ProjectDetailView";
 import InstanceSettingsModal, {
   InstanceItem,
   MinecraftVersion
@@ -66,7 +67,7 @@ import {
   saveModpackMetaMap
 } from "./modpackMetaStore";
 import { loadUiSettings } from "./settingsStore";
-import { bootCache } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView";
+import { bootCache, dedupeInstalled, dedupeInstalledMap, installedItemKey, upsertInstalledItem } from "./preloadCache"; import ModFoldersSection from "./ModFoldersSection"; import ModFolderModal from "./ModFolderModal"; import LibraryView from "./LibraryView";
 import ModalPortal from "./ModalPortal";
 import { CurseForgeIcon, ModrinthIcon, SourceCornerBadge } from "./SourceLogos";
 import { scoreLocalSmartItem } from "./smartSearch"; import {   type AvailableUpdate, type DiskModInfo, type ModFolderCategory, type ModFolderItem,   type ModpackUpdateInfo, type ModVersion, type SearchResultLite,   MOD_FOLDERS_STORAGE_KEY, MOD_ORDER_STORAGE_KEY, FOLDER_CATEGORIES, detectAutoModCategory, isClearLibraryMod, normalizeModDepId,   formatLastPlayed, formatPlaytime,   loadModFoldersMap, loadModOrderMap, normalizeModFileKey, saveModFoldersMap, saveModOrderMap } from "./modFoldersTypes";
@@ -301,6 +302,126 @@ export default function InstancesPage({
   const [heroNameDraft, setHeroNameDraft] = useState("");
 
   const [browsingStore, setBrowsingStore] = useState(false);
+  const [detailItem, setDetailItem] = useState<InstalledContentItem | null>(null);
+  const [detailResolved, setDetailResolved] = useState<{
+    project: ProjectDetailInput;
+    source: "modrinth" | "curseforge";
+    installedVersionId?: string;
+  } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailLocalFallback, setDetailLocalFallback] = useState(false);
+  const detailSeqRef = useRef(0);
+
+  const closeModDetail = useCallback(() => {
+    detailSeqRef.current += 1;
+    setDetailItem(null);
+    setDetailResolved(null);
+    setDetailLoading(false);
+    setDetailLocalFallback(false);
+  }, []);
+
+  const openModDetail = useCallback((item: InstalledContentItem) => {
+    const reqId = ++detailSeqRef.current;
+    setDetailItem(item);
+    setDetailResolved(null);
+    setDetailLocalFallback(false);
+
+    const inferredSrc: "modrinth" | "curseforge" =
+      item.source ||
+      (item.curseforgeId ? "curseforge" : item.projectId && /^\d+$/.test(item.projectId) ? "curseforge" : "modrinth");
+    const directId =
+      inferredSrc === "curseforge"
+        ? item.curseforgeId || item.projectId || ""
+        : item.projectId || "";
+
+    if (directId) {
+      setDetailLoading(false);
+      setDetailResolved({
+        source: inferredSrc,
+        installedVersionId: item.versionId,
+        project: {
+          project_id: directId,
+          slug: item.slug || "",
+          title: item.name,
+          description: item.description || "",
+          categories: item.categories ?? [],
+          downloads: 0,
+          icon_url: item.iconUrl ?? null,
+          gallery: [],
+          featured_gallery: null,
+          author: item.author || (inferredSrc === "curseforge" ? "CurseForge" : "Modrinth")
+        }
+      });
+      return;
+    }
+
+    if (!item.sha1) {
+      setDetailLoading(false);
+      setDetailLocalFallback(true);
+      return;
+    }
+
+    setDetailLoading(true);
+    const sha1 = item.sha1;
+    void (async () => {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const verResp = await fetch(
+          `https://api.modrinth.com/v2/version_file/${encodeURIComponent(sha1)}?algorithm=sha1`,
+          { signal: ctrl.signal }
+        );
+        if (!verResp.ok) throw new Error("not-found");
+        const verJson = (await verResp.json()) as { id?: string; project_id?: string };
+        if (!verJson?.project_id) throw new Error("no-project");
+        const projResp = await fetch(
+          `https://api.modrinth.com/v2/project/${encodeURIComponent(verJson.project_id)}`,
+          { signal: ctrl.signal }
+        );
+        if (!projResp.ok) throw new Error("proj-not-found");
+        const proj = (await projResp.json()) as {
+          id?: string;
+          slug?: string;
+          title?: string;
+          description?: string;
+          categories?: string[];
+          additional_categories?: string[];
+          downloads?: number;
+          icon_url?: string | null;
+          gallery?: Array<{ url?: string; featured?: boolean }>;
+        };
+        if (reqId !== detailSeqRef.current) return;
+        const rawGallery = Array.isArray(proj.gallery) ? proj.gallery : [];
+        const galleryUrls = rawGallery.map(g => (typeof g?.url === "string" ? g.url : "")).filter(Boolean);
+        const featured =
+          rawGallery.find(g => g && g.featured && typeof g.url === "string")?.url ??
+          galleryUrls[0] ??
+          null;
+        const mergedCats = Array.from(new Set([...(proj.categories ?? []), ...(proj.additional_categories ?? [])]));
+        setDetailResolved({
+          source: "modrinth",
+          installedVersionId: verJson.id || item.versionId,
+          project: {
+            project_id: proj.id || verJson.project_id,
+            slug: proj.slug || item.slug || "",
+            title: proj.title || item.name,
+            description: proj.description || item.description || "",
+            categories: mergedCats.length > 0 ? mergedCats : (item.categories ?? []),
+            downloads: Number(proj.downloads || 0),
+            icon_url: proj.icon_url ?? item.iconUrl ?? null,
+            gallery: galleryUrls,
+            featured_gallery: featured,
+            author: item.author && item.author !== "Local" ? item.author : "Modrinth"
+          }
+        });
+      } catch {
+        if (reqId === detailSeqRef.current) setDetailLocalFallback(true);
+      } finally {
+        window.clearTimeout(timer);
+        if (reqId === detailSeqRef.current) setDetailLoading(false);
+      }
+    })();
+  }, []);
   const [contentSearch, setContentSearch] = useState("");
   const [contentTypeFilter, setContentTypeFilter] =
     useState<InstalledContentItem["type"]>("mod");
@@ -333,7 +454,7 @@ export default function InstancesPage({
     Record<string, InstalledContentItem[]>
   >(() => {
     try {
-      return JSON.parse(localStorage.getItem("noxen-instance-content") || "{}");
+      return dedupeInstalledMap(JSON.parse(localStorage.getItem("noxen-instance-content") || "{}"));
     } catch {
       return {};
     }
@@ -446,13 +567,17 @@ export default function InstancesPage({
   }, [requestedCreateNonce]);
 
   useEffect(() => {
-    localStorage.setItem("noxen-instance-content", JSON.stringify(installedByInstance));
+    closeModDetail();
+  }, [activeInstanceId, closeModDetail]);
+
+  useEffect(() => {
+    localStorage.setItem("noxen-instance-content", JSON.stringify(dedupeInstalledMap(installedByInstance)));
   }, [installedByInstance]);
 
   useEffect(() => {
     const syncContent = () => {
       try {
-        setInstalledByInstance(JSON.parse(localStorage.getItem("noxen-instance-content") || "{}"));
+        setInstalledByInstance(dedupeInstalledMap(JSON.parse(localStorage.getItem("noxen-instance-content") || "{}")));
       } catch {
         // Ignora errores de lectura
       }
@@ -1015,15 +1140,18 @@ export default function InstancesPage({
 
     try {
       const diskMods = await invoke<DiskModInfo[]>("sync_instance_mods", { instanceId: instId });
-      const current = installedByInstanceRef.current[instId] ?? [];
+      const current = dedupeInstalled(installedByInstanceRef.current[instId] ?? []);
       const byBaseFile = new Map<string, InstalledContentItem>();
       const byPrefix = new Map<string, InstalledContentItem>();
 
       current.forEach(it => {
-        const base = it.fileName.replace(/\.disabled$/i, "").toLowerCase();
-        byBaseFile.set(base, it);
+        const itemKey = installedItemKey(it);
+        if (!byBaseFile.has(itemKey)) byBaseFile.set(itemKey, it);
         const keyPrefix = (it.slug || it.name).toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (keyPrefix) byPrefix.set(keyPrefix, it);
+        if (keyPrefix) {
+          const typedPrefix = `${it.type}:${keyPrefix}`;
+          if (!byPrefix.has(typedPrefix)) byPrefix.set(typedPrefix, it);
+        }
       });
 
       const merged: InstalledContentItem[] = [];
@@ -1032,11 +1160,16 @@ export default function InstancesPage({
 
       diskMods.forEach(dm => {
         const base = dm.file_name.replace(/\.disabled$/i, "").toLowerCase();
-        let existing = byBaseFile.get(base);
+        const itemKey = `${dm.content_type}:${base}`;
+        const baseCandidate = byBaseFile.get(itemKey);
+        let existing = baseCandidate && !usedIds.has(baseCandidate.id) ? baseCandidate : undefined;
         if (!existing) {
           const cleanBase = base.replace(/\.(jar|zip)$/i, "").replace(/[^a-z0-9]/g, "");
-          for (const [pfx, candidate] of byPrefix.entries()) {
-            if (!usedIds.has(candidate.id) && pfx.length >= 3 && cleanBase.startsWith(pfx)) {
+          for (const [typedPfx, candidate] of byPrefix.entries()) {
+            const sep = typedPfx.indexOf(":");
+            const candType = typedPfx.slice(0, sep);
+            const pfx = typedPfx.slice(sep + 1);
+            if (candType === dm.content_type && !usedIds.has(candidate.id) && pfx.length >= 3 && cleanBase.startsWith(pfx)) {
               existing = candidate;
               break;
             }
@@ -1071,19 +1204,20 @@ export default function InstancesPage({
       });
       renamedKeys.forEach(r => replaceModKeyInFolders(instId, r.type, r.oldFile, r.newFile));
       const applySavedOrder = (arr: InstalledContentItem[]) => sortListByOrderMap(arr, instId, modOrderMapRef.current);
-      let updatedSnapshot = diskMods.length > 0 ? applySavedOrder(merged) : applySavedOrder(current);
+      const uniqueMerged = dedupeInstalled(merged);
+      let updatedSnapshot = diskMods.length > 0 ? applySavedOrder(uniqueMerged) : applySavedOrder(current);
       if (diskMods.length > 0) {
         setInstalledByInstance(prev => {
-          const liveCurrent = prev[instId] ?? current;
+          const liveCurrent = dedupeInstalled(prev[instId] ?? current);
           const livePos = new Map<string, number>();
-          liveCurrent.forEach((it, idx) => livePos.set(normalizeModFileKey(it.fileName), idx));
-          const reordered = [...merged].sort((a, b) => {
-            const ia = livePos.get(normalizeModFileKey(a.fileName));
-            const ib = livePos.get(normalizeModFileKey(b.fileName));
+          liveCurrent.forEach((it, idx) => livePos.set(installedItemKey(it), idx));
+          const reordered = [...uniqueMerged].sort((a, b) => {
+            const ia = livePos.get(installedItemKey(a));
+            const ib = livePos.get(installedItemKey(b));
             if (ia !== undefined && ib !== undefined) return ia - ib;
             if (ia !== undefined) return -1; if (ib !== undefined) return 1; return 0;
           });
-          return { ...prev, [instId]: applySavedOrder(reordered) };
+          return { ...prev, [instId]: applySavedOrder(dedupeInstalled(reordered)) };
         });
       }
 
@@ -2287,7 +2421,7 @@ export default function InstancesPage({
     const orderedKeys = list.filter(it => it.type === contentTypeFilter).map(it => normalizeModFileKey(it.fileName));
     updateLooseOrderForCurrentScope(orderedKeys);
     setInstalledByInstance(prev => {
-      const next = { ...prev, [activeInstance.id]: list };
+      const next = dedupeInstalledMap({ ...prev, [activeInstance.id]: dedupeInstalled(list) });
       try { localStorage.setItem("noxen-instance-content", JSON.stringify(next)); } catch {}
       return next;
     });
@@ -2377,11 +2511,11 @@ export default function InstancesPage({
         instance={activeInstance}
         customIcon={customIcons[activeInstance.id] ?? null}
         initialKind={contentTypeFilter}
-        installedItems={installedByInstance[activeInstance.id] ?? []}
+        installedItems={dedupeInstalled(installedByInstance[activeInstance.id] ?? [])}
         onInstalled={newItem => {
           setInstalledByInstance(prev => ({
             ...prev,
-            [activeInstance.id]: [newItem, ...(prev[activeInstance.id] ?? [])]
+            [activeInstance.id]: upsertInstalledItem(prev[activeInstance.id] ?? [], newItem)
           }));
         }}
         onBack={() => setBrowsingStore(false)}
@@ -2390,8 +2524,124 @@ export default function InstancesPage({
     );
   }
 
+  if (activeInstance && detailItem) {
+    const detailKindLabel =
+      detailItem.type === "resourcepack"
+        ? "Paquete de recursos"
+        : detailItem.type === "shader"
+        ? "Shader"
+        : detailItem.type === "datapack"
+        ? "Paquete de datos"
+        : "Mod";
+
+    if (detailLoading) {
+      return (
+        <div className="sk-local-mod-detail">
+          <button type="button" className="sk-back-link" onClick={closeModDetail}>
+            <ArrowLeft size={15} /> Volver
+          </button>
+          <div className="mods-loading" style={{ minHeight: 280 }}>
+            <LoaderCircle className="mods-spinner" size={24} />
+            <span>Buscando información del proyecto...</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (detailResolved) {
+      return (
+        <ProjectDetailView
+          project={detailResolved.project}
+          source={detailResolved.source}
+          contentTypeLabel={detailKindLabel}
+          isInstalled={true}
+          installedVersionId={detailResolved.installedVersionId}
+          onInstallDefault={() => {}}
+          onInstallVersion={async (ver: ProjectVersionItem) => {
+            const cfKey = loadUiSettings().curseforgeApiKey || null;
+            if (detailResolved.source === "curseforge") {
+              await invoke<string>("install_curseforge_file", {
+                projectId: detailResolved.project.project_id,
+                fileId: ver.id,
+                instanceId: activeInstance.id,
+                contentType: detailItem.type,
+                apiKey: cfKey
+              });
+            } else {
+              await invoke<string>("install_modrinth_mod", {
+                projectId: detailResolved.project.project_id,
+                versionId: ver.id,
+                instanceId: activeInstance.id,
+                contentType: detailItem.type
+              });
+            }
+            const updatedItem: InstalledContentItem = {
+              ...detailItem,
+              projectId: detailResolved.project.project_id,
+              curseforgeId: detailResolved.source === "curseforge" ? detailResolved.project.project_id : detailItem.curseforgeId,
+              versionId: ver.id,
+              source: detailResolved.source,
+              versionLabel: ver.version_number,
+              fileName: ver.primary_filename || detailItem.fileName,
+              datePublished: ver.date_published,
+              gameVersions: ver.game_versions,
+              loaders: ver.loaders
+            };
+            setInstalledByInstance(prev => ({
+              ...prev,
+              [activeInstance.id]: upsertInstalledItem(prev[activeInstance.id] ?? [], updatedItem)
+            }));
+            setDetailItem(updatedItem);
+            setDetailResolved(prev => (prev ? { ...prev, installedVersionId: ver.id } : prev));
+            onToast?.(`${detailItem.name} (${ver.version_number}) instalado en ${activeInstance.name}`);
+          }}
+          onBack={closeModDetail}
+        />
+      );
+    }
+
+    if (detailLocalFallback) {
+      return (
+        <div className="sk-local-mod-detail">
+          <button type="button" className="sk-back-link" onClick={closeModDetail}>
+            <ArrowLeft size={15} /> Volver
+          </button>
+          <div className="sk-local-mod-card">
+            <div className="sk-local-mod-head">
+              <div className="sk-local-mod-icon">
+                {detailItem.iconUrl ? <img src={detailItem.iconUrl} alt={detailItem.name} /> : <Package size={24} />}
+              </div>
+              <div>
+                <h1>{detailItem.name}</h1>
+                <p>Archivo local sin proyecto remoto asociado</p>
+              </div>
+            </div>
+            <div className="sk-local-mod-grid">
+              <div className="sk-local-mod-field">
+                <span>Nombre</span>
+                <strong>{detailItem.name}</strong>
+              </div>
+              <div className="sk-local-mod-field">
+                <span>Archivo</span>
+                <code>{detailItem.fileName}</code>
+              </div>
+              <div className="sk-local-mod-field">
+                <span>SHA-1</span>
+                <code>{detailItem.sha1 || "No disponible"}</code>
+              </div>
+              <div className="sk-local-mod-field">
+                <span>Estado</span>
+                <strong>{detailItem.enabled ? "Activado" : "Desactivado"}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
+
   if (activeInstance) {
-    const items = installedByInstance[activeInstance.id] ?? [];
+    const items = dedupeInstalled(installedByInstance[activeInstance.id] ?? []);
     const counts = {
       mod: items.filter(i => i.type === "mod").length,
       resourcepack: items.filter(i => i.type === "resourcepack").length,
@@ -2399,13 +2649,15 @@ export default function InstancesPage({
       datapack: items.filter(i => i.type === "datapack").length
     };
     const itemsInCategory = sortListByOrderMap(items.filter(it => it.type === contentTypeFilter), activeInstance.id, modOrderMap);
-    const filteredItems = contentSearch.trim()
-      ? itemsInCategory
-          .map(it => ({ it, score: scoreLocalSmartItem(it, contentSearch) }))
-          .filter(x => x.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .map(x => x.it)
-      : itemsInCategory;
+    const filteredItems = dedupeInstalled(
+      contentSearch.trim()
+        ? itemsInCategory
+            .map(it => ({ it, score: scoreLocalSmartItem(it, contentSearch) }))
+            .filter(x => x.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map(x => x.it)
+        : itemsInCategory
+    );
 
     const incompatibleItems = itemsInCategory.filter(
       it => getItemCompatibility(it, activeInstance).incompatible
@@ -3120,7 +3372,7 @@ export default function InstancesPage({
             </ModalPortal>)}
 
             <div className="sk-mod-list">               {filteredItems.length > 0 ? (                 <ModFoldersSection                   activeInstance={activeInstance}                   isModpackInst={isModpackInst}                   filteredItems={filteredItems}                   folderList={modFoldersMap[currentFolderScopeKey] ?? []}                   contentSearch={contentSearch}                   selectMode={selectMode}                   selectedItemIds={selectedItemIds}                   unusedLibraryMap={modDepAnalysis.unusedLibMap}
-                  updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
+                  updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onOpenModDetail={openModDetail}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
           <KeybindsPanel instance={activeInstance} onToast={onToast} />
         )}
 

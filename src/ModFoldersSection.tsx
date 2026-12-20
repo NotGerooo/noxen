@@ -25,6 +25,7 @@ type Props = {
   onApplyUpdate: (item: InstalledContentItem, update: AvailableUpdate) => void;
   onOpenChangeVersion: (item: InstalledContentItem) => void;
   onOpenExternalPage: (item: InstalledContentItem) => void;
+  onOpenModDetail?: (item: InstalledContentItem) => void;
   onToggleEnabled: (item: InstalledContentItem) => void;
   onRemoveItem: (item: InstalledContentItem) => void;
   onMoveInFolder: (folderId: string, itemKey: string, dir: -1 | 1) => void;
@@ -44,7 +45,7 @@ type Props = {
 export default function ModFoldersSection({
   activeInstance, isModpackInst, filteredItems, folderList, contentSearch, selectMode, selectedItemIds,
   unusedLibraryMap, updatesMap, updatingItemIds, updatingAll, refreshingMods, enrichingIcons, getItemCompat,
-  onToggleSelect, onApplyUpdate, onOpenChangeVersion, onOpenExternalPage, onToggleEnabled,
+  onToggleSelect, onApplyUpdate, onOpenChangeVersion, onOpenExternalPage, onOpenModDetail, onToggleEnabled,
   onRemoveItem, onMoveInFolder, onRemoveFromFolder, onToggleFolderCollapsed, onMoveFolderOrder,
   onEditFolder, onUngroupFolder, onToggleFolderItems, onRequestDeleteFolder,
   onDropModToFolder, onDropModToLoose, onReorderLooseMod, onReorderFolder
@@ -188,7 +189,7 @@ export default function ModFoldersSection({
     else if (dropTarget?.kind === "loose-reorder" && folderId === null && dropTarget.targetLooseKey === itemKey) dropPosition = dropTarget.pos;
     else if (dropTarget?.kind === "loose" && folderId === null && dropTarget.targetLooseKey === itemKey && dropTarget.pos) dropPosition = dropTarget.pos;
     return (
-      <ModItemRow key={item.id} item={item} itemKey={itemKey} selectMode={selectMode} checked={selectedSet.has(item.id)} incompatible={compat.incompatible} compatReason={compat.reason} unusedLibrary={!!unusedLibraryMap[item.id]} pendingUpdate={pendingUpdate} isUpdatingThis={!!updatingItemIds[item.id]} updatingAll={updatingAll} refreshingMods={refreshingMods} enrichingIcons={enrichingIcons} folderId={folderId} folderIndex={folderIndex} folderTotal={folderTotal} isDraggingThis={isDraggingThis} dropPosition={dropPosition} onStartPointerDrag={handleStartModPointerDrag} onToggleSelect={onToggleSelect} onApplyUpdate={onApplyUpdate} onMoveInFolder={onMoveInFolder} onOpenChangeVersion={onOpenChangeVersion} onOpenExternalPage={onOpenExternalPage} onToggleEnabled={onToggleEnabled} onRemoveFromFolder={onRemoveFromFolder} onRemoveItem={onRemoveItem} />
+      <ModItemRow key={item.id} item={item} itemKey={itemKey} selectMode={selectMode} checked={selectedSet.has(item.id)} incompatible={compat.incompatible} compatReason={compat.reason} unusedLibrary={!!unusedLibraryMap[item.id]} pendingUpdate={pendingUpdate} isUpdatingThis={!!updatingItemIds[item.id]} updatingAll={updatingAll} refreshingMods={refreshingMods} enrichingIcons={enrichingIcons} folderId={folderId} folderIndex={folderIndex} folderTotal={folderTotal} isDraggingThis={isDraggingThis} dropPosition={dropPosition} onStartPointerDrag={handleStartModPointerDrag} onToggleSelect={onToggleSelect} onApplyUpdate={onApplyUpdate} onMoveInFolder={onMoveInFolder} onOpenChangeVersion={onOpenChangeVersion} onOpenExternalPage={onOpenExternalPage} onOpenModDetail={onOpenModDetail} onToggleEnabled={onToggleEnabled} onRemoveFromFolder={onRemoveFromFolder} onRemoveItem={onRemoveItem} />
     );
   };
 

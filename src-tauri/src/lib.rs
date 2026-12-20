@@ -105,6 +105,7 @@ pub fn run() {
             launch::fetch_mc_player_skin,
             content::search_curseforge_paged,
             content::get_curseforge_versions,
+            content::get_curseforge_categories,
             content::install_curseforge_file,
             content::install_curseforge_modpack,
             content::get_curseforge_project_details,

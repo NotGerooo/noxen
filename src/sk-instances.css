@@ -3296,3 +3296,127 @@ html[data-sk-theme="light"] .sk-mod-unused-lib-pill {
   background: #ef4444;
   color: #ffffff;
 }
+
+/* === NOMBRE DE MOD CLICABLE + DETALLE LOCAL (OLED / DARK / LIGHT) === */
+.sk-mod-title-btn {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nx-text);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+.sk-mod-title-btn:hover,
+.sk-mod-title-btn:focus-visible {
+  color: var(--nx-accent, #ef4444);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  outline: none;
+}
+html[data-sk-theme="light"] .sk-mod-title-btn {
+  color: #0f172a;
+}
+html[data-sk-theme="light"] .sk-mod-title-btn:hover,
+html[data-sk-theme="light"] .sk-mod-title-btn:focus-visible {
+  color: var(--nx-accent, #dc2626);
+}
+.sk-local-mod-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sk-local-mod-card {
+  border-radius: 16px;
+  border: 1px solid var(--nx-border-strong);
+  background: var(--nx-card);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+html[data-sk-theme="oled"] .sk-local-mod-card {
+  background: #060608;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+html[data-sk-theme="dark"] .sk-local-mod-card {
+  background: rgba(22, 26, 38, 0.9);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+html[data-sk-theme="light"] .sk-local-mod-card {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.sk-local-mod-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.sk-local-mod-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+  border: 1px solid var(--nx-border-strong);
+  background: var(--nx-surface);
+  color: var(--nx-accent, #ef4444);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.sk-local-mod-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sk-local-mod-head h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--nx-text);
+}
+.sk-local-mod-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--nx-text-muted);
+}
+.sk-local-mod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.sk-local-mod-field {
+  border-radius: 10px;
+  border: 1px solid var(--nx-border);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-sk-theme="light"] .sk-local-mod-field {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+.sk-local-mod-field span {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--nx-text-dim);
+}
+.sk-local-mod-field strong,
+.sk-local-mod-field code {
+  font-size: 12.5px;
+  color: var(--nx-text);
+  word-break: break-all;
+}
+html[data-sk-theme="light"] .sk-local-mod-head h1,
+html[data-sk-theme="light"] .sk-local-mod-field strong,
+html[data-sk-theme="light"] .sk-local-mod-field code {
+  color: #0f172a;
+}

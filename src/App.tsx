@@ -30,7 +30,7 @@ import "./sk-skins.css";
 import "./splash.css";
 import SplashScreen from "./SplashScreen";
 import NoxenLogo from "./NoxenLogo";
-import { bootCache, runBootPreload } from "./preloadCache";
+import { bootCache, dedupeInstalled, dedupeInstalledMap, runBootPreload, upsertInstalledItem } from "./preloadCache";
 import HomePage from "./HomePage";
 import InstancesPage, { type InstanceLaunchStatus } from "./InstancesPage";
 import InstanceContentBrowser, { InstalledContentItem } from "./InstanceContentBrowser";
@@ -901,18 +901,18 @@ function App() {
                   instance={instanceBrowser.instance}
                   customIcon={customIcons[instanceBrowser.instance.id] ?? null}
                   initialKind={instanceBrowser.initialKind}
-                  installedItems={instanceBrowser.installedItems}
+                  installedItems={dedupeInstalled(instanceBrowser.installedItems)}
                   onInstalled={newItem => {
                     try {
-                      const map = JSON.parse(localStorage.getItem("noxen-instance-content") || "{}");
+                      const map = dedupeInstalledMap(JSON.parse(localStorage.getItem("noxen-instance-content") || "{}"));
                       const list = map[instanceBrowser.instance.id] ?? [];
-                      map[instanceBrowser.instance.id] = [newItem, ...list];
-                      localStorage.setItem("noxen-instance-content", JSON.stringify(map));
+                      map[instanceBrowser.instance.id] = upsertInstalledItem(list, newItem);
+                      localStorage.setItem("noxen-instance-content", JSON.stringify(dedupeInstalledMap(map)));
                     } catch {
                       // Ignora fallo de storage
                     }
                     setInstanceBrowser(prev =>
-                      prev ? { ...prev, installedItems: [newItem, ...prev.installedItems] } : prev
+                      prev ? { ...prev, installedItems: upsertInstalledItem(prev.installedItems, newItem) } : prev
                     );
                     window.dispatchEvent(new CustomEvent("noxen-content-updated"));
                   }}
