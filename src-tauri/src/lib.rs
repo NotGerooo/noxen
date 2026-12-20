@@ -10,6 +10,18 @@ mod system;
 use tauri::AppHandle;
 use utils::show_main_window;
 
+#[tauri::command]
+fn take_install_prefs(_app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    let Ok(exe) = std::env::current_exe() else { return Ok(None); };
+    let Some(dir) = exe.parent() else { return Ok(None); };
+    let prefs_path = dir.join("install-prefs.json");
+    if !prefs_path.exists() { return Ok(None); }
+    let parsed = std::fs::read(&prefs_path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let applied_path = dir.join("install-prefs.applied.json");
+    let _ = std::fs::remove_file(&applied_path);
+    if std::fs::rename(&prefs_path, &applied_path).is_err() { let _ = std::fs::remove_file(&prefs_path); }
+    Ok(parsed)
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http_client = reqwest::Client::builder()
@@ -141,7 +153,8 @@ pub fn run() {
             instances::save_instance_keybinds,
             system::collect_diagnostic_report,
             system::copy_text_to_clipboard,
-            system::sync_windows_app_icons
+            system::sync_windows_app_icons,
+            take_install_prefs
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,10 @@ const APP_PUBLISHER: &str = "Noxen";
 const EXE_NAME: &str = "noxen.exe";
 const UNINSTALL_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Noxen";
 const APP_PATHS_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths\noxen.exe";
+const RUN_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallOptions { #[serde(default)] pub autostart: bool, #[serde(default)] pub prefs: serde_json::Value }
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -203,6 +207,28 @@ fn unregister_program_in_windows() {
 
 #[cfg(not(windows))]
 fn unregister_program_in_windows() {}
+#[cfg(windows)]
+fn set_autostart_in_windows(install_dir: &Path, enabled: bool) {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if enabled {
+        if let Ok((rk, _)) = hkcu.create_subkey(RUN_REG_PATH) {
+            let cmd = format!("\"{}\"", install_dir.join(EXE_NAME).display());
+            let _ = rk.set_value(APP_NAME, &cmd);
+        }
+    } else if let Ok(rk) = hkcu.open_subkey_with_flags(RUN_REG_PATH, KEY_SET_VALUE) { let _ = rk.delete_value(APP_NAME); }
+}
+#[cfg(not(windows))]
+fn set_autostart_in_windows(_install_dir: &Path, _enabled: bool) {}
+#[cfg(windows)]
+fn remove_autostart_in_windows() {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+    use winreg::RegKey;
+    if let Ok(rk) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN_REG_PATH, KEY_SET_VALUE) { let _ = rk.delete_value(APP_NAME); }
+}
+#[cfg(not(windows))]
+fn remove_autostart_in_windows() {}
 
 #[tauri::command]
 fn get_installer_info() -> InstallerInfo {
@@ -234,6 +260,7 @@ async fn start_install(
     install_dir: String,
     create_desktop_shortcut: bool,
     create_start_menu_shortcut: bool,
+    options: Option<InstallOptions>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let target_dir = PathBuf::from(&install_dir);
@@ -336,7 +363,12 @@ async fn start_install(
 
         emit_progress(&app, "Registrando programa", 96, "Guardando Noxen en Windows...");
         register_program_in_windows(&target_dir, total_bytes)?;
-
+        if let Some(opts) = options {
+            if let Ok(json_bytes) = serde_json::to_vec_pretty(&opts.prefs) {
+                let _ = fs::write(target_dir.join("install-prefs.json"), json_bytes);
+            }
+            set_autostart_in_windows(&target_dir, opts.autostart);
+        }
         emit_progress(&app, "Instalación completada", 100, format!("{APP_NAME} está listo para usarse."));
         Ok(())
     })
@@ -381,6 +413,7 @@ async fn start_uninstall(app: AppHandle) -> Result<String, String> {
 
         emit_progress(&app, "Limpiando registro", 68, "Eliminando programa de Windows...");
         unregister_program_in_windows();
+        remove_autostart_in_windows();
 
         emit_progress(&app, "Eliminando archivos", 90, "Removiendo binarios de Noxen...");
         let launcher_exe = install_dir.join(EXE_NAME);
@@ -413,16 +446,20 @@ fn finish_uninstall_and_exit(app: AppHandle, install_dir: String) {
     app.exit(0);
 }
 
+#[tauri::command]
+fn open_install_dir(install_dir: String) -> Result<(), String> {
+    let dir = PathBuf::from(&install_dir);
+    if !dir.exists() { return Err(format!("La carpeta no existe: {}", dir.display())); }
+    #[cfg(windows)]
+    { std::process::Command::new("explorer").arg(&dir).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?; }
+    Ok(())
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            get_installer_info,
-            start_install,
-            launch_noxen,
-            start_uninstall,
-            finish_uninstall_and_exit
+            get_installer_info, start_install, launch_noxen, open_install_dir, start_uninstall, finish_uninstall_and_exit
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar el instalador de Noxen");

@@ -43,6 +43,7 @@ import { getPresetMeta, hydrateCustomIconsFromDisk, loadCustomIcons, saveInstanc
 import { hydrateModpackMetaFromDisk } from "./modpackMetaStore";
 import { applyAppearanceToDom, loadUiSettings } from "./settingsStore";
 import { APP_VERSION } from "./appVersion";
+import { applyPendingSkin } from "./installPrefs";
 
 type Page = "Home" | "Instancias" | "Mods" | "Skins";
 
@@ -518,6 +519,7 @@ function App() {
     };
 
     void preload();
+    void applyPendingSkin();
     return () => {
       active = false;
     };

@@ -14,8 +14,10 @@
       {
         "label": "main",
         "title": "Instalador de Noxen",
-        "width": 744,
-        "height": 484,
+        "width": 760,
+        "height": 620,
+        "minWidth": 760,
+        "minHeight": 620,
         "resizable": false,
         "maximizable": false,
         "decorations": false,
