@@ -245,8 +245,6 @@ pub async fn search_modrinth_mods(
     versions: Vec<String>,
     loaders: Vec<String>,
     categories: Vec<String>,
-    environments: Vec<String>,
-    open_source: bool,
     exclusions: Vec<String>,
     sort_index: String,
 ) -> Result<Vec<ModrinthProject>, String> {
@@ -261,16 +259,11 @@ pub async fn search_modrinth_mods(
         facets.push(loaders.iter().map(|v| format!("categories:{}", v)).collect());
     }
 
-    if !categories.is_empty() {
-        facets.push(categories.iter().map(|v| format!("categories:{}", v)).collect());
-    }
-
-    if !environments.is_empty() {
-        facets.push(environments.iter().map(|v| format!("environment:{}", v)).collect());
-    }
-
-    if open_source {
-        facets.push(vec!["open_source:true".to_string()]);
+    for cat in &categories {
+        let clean = cat.trim().to_lowercase();
+        if !clean.is_empty() {
+            facets.push(vec![format!("categories:{}", clean)]);
+        }
     }
 
     let allowed_exclusions = [
@@ -348,9 +341,9 @@ pub async fn search_modrinth_paged(
     query: String,
     versions: Vec<String>,
     loaders: Vec<String>,
-    categories: Vec<String>,
-    environments: Option<Vec<String>>,
-    open_source: Option<bool>,
+    categories: Option<Vec<String>>,
+    categories_include: Option<Vec<String>>,
+    categories_exclude: Option<Vec<String>>,
     sort_index: String,
     offset: Option<u32>,
     limit: Option<u32>,
@@ -373,25 +366,34 @@ pub async fn search_modrinth_paged(
     if !versions.is_empty() {
         facets.push(versions.iter().map(|v| format!("versions:{}", v)).collect());
     }
-    if !loaders.is_empty() {
-        facets.push(loaders.iter().map(|v| format!("categories:{}", v)).collect());
+    let clean_loaders: Vec<String> = loaders
+        .into_iter()
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| !v.is_empty())
+        .map(|v| format!("categories:{}", v))
+        .collect();
+    if !clean_loaders.is_empty() {
+        facets.push(clean_loaders);
     }
-    if !categories.is_empty() {
-        facets.push(categories.iter().map(|v| format!("categories:{}", v)).collect());
-    }
-    if let Some(envs) = environments {
-        let clean_envs: Vec<String> = envs
-            .into_iter()
-            .map(|e| e.trim().to_lowercase())
-            .filter(|e| matches!(e.as_str(), "client" | "server"))
-            .map(|e| format!("environment:{}", e))
-            .collect();
-        if !clean_envs.is_empty() {
-            facets.push(clean_envs);
+    let mut inc_cats: Vec<String> = Vec::new();
+    for raw in categories.into_iter().flatten().chain(categories_include.into_iter().flatten()) {
+        let clean = raw.trim().to_lowercase();
+        if !clean.is_empty() && !inc_cats.contains(&clean) {
+            inc_cats.push(clean);
         }
     }
-    if open_source == Some(true) {
-        facets.push(vec!["open_source:true".to_string()]);
+    for cat in &inc_cats {
+        facets.push(vec![format!("categories:{}", cat)]);
+    }
+    let mut exc_cats: Vec<String> = Vec::new();
+    for raw in categories_exclude.into_iter().flatten() {
+        let clean = raw.trim().to_lowercase();
+        if !clean.is_empty() && !inc_cats.contains(&clean) && !exc_cats.contains(&clean) {
+            exc_cats.push(clean);
+        }
+    }
+    for cat in &exc_cats {
+        facets.push(vec![format!("categories!={}", cat)]);
     }
 
     let facets_json = if facets.is_empty() {

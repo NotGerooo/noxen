@@ -13,20 +13,17 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Code2,
   Download,
   Filter,
   Hammer,
   LayoutGrid,
   List,
   LoaderCircle,
-  Monitor,
   Package,
   Palette,
   RefreshCw,
   ScrollText,
   Search,
-  Server,
   Sparkles,
   X
 } from "lucide-react";
@@ -39,6 +36,14 @@ import {
 import { upsertModpackMeta } from "./modpackMetaStore";
 import { ModrinthIcon as ModrinthLogo, CurseForgeIcon as CurseForgeLogo } from "./SourceLogos";
 import { prepareRemoteSmartQuery, rankRemoteSmartResults } from "./smartSearch";
+import {
+  CategoryFilterList,
+  cycleCategoryFilter,
+  getModrinthCategoriesForType,
+  setCategoryFilterMode,
+  splitCategoryFilters,
+  type CategoryFilterState
+} from "./categoryMeta";
 
 type ModrinthProject = {
   project_id: string;
@@ -141,25 +146,6 @@ const CF_CLASS_IDS: Record<ContentKind, number> = {
   datapack: 6945
 };
 
-const ENV_OPTIONS = [
-  { id: "client", label: "Cliente" },
-  { id: "server", label: "Servidor" }
-];
-
-const CATEGORIES = [
-  { id: "adventure", label: "Adventure" },
-  { id: "challenging", label: "Challenging" },
-  { id: "combat", label: "Combat" },
-  { id: "kitchen-sink", label: "Kitchen Sink" },
-  { id: "lightweight", label: "Lightweight" },
-  { id: "magic", label: "Magic" },
-  { id: "multiplayer", label: "Multiplayer" },
-  { id: "optimization", label: "Optimization" },
-  { id: "quests", label: "Quests" },
-  { id: "technology", label: "Tech" },
-  { id: "decoration", label: "Decoration" },
-  { id: "utility", label: "Utility" }
-];
 
 const POPULAR_VERSIONS = [
   "26.4", "26.3", "26.2", "26.1.2", "26.1.1", "26.1",
@@ -464,9 +450,7 @@ export default function ModsPage({
   const [query, setQuery] = useState("");
   const [selectedVersion, setSelectedVersion] = useState("");
   const [selectedLoaders, setSelectedLoaders] = useState<string[]>([]);
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
-  const [selectedEnvironments, setSelectedEnvironments] = useState<string[]>([]);
-  const [openSourceOnly, setOpenSourceOnly] = useState(false);
+  const [categoryFilters, setCategoryFilters] = useState<CategoryFilterState>({});
   const [cfCategories, setCfCategories] = useState<CurseForgeCategory[]>([]);
   const [loadingCfCategories, setLoadingCfCategories] = useState(false);
   const [cfCategoriesError, setCfCategoriesError] = useState("");
@@ -571,7 +555,8 @@ export default function ModsPage({
       setSmartHint(smart.hintLabel);
       const effSort = smart.isDescriptive ? "relevance" : sortMode;
       const effLoaders = contentType === null || contentType === "mod" || contentType === "modpack" ? selectedLoaders : [];
-      const cfCategoryIds = selectedCategories
+      const { include: categoriesInclude, exclude: categoriesExclude } = splitCategoryFilters(categoryFilters);
+      const cfCategoryIds = categoriesInclude
         .map(id => Number(id))
         .filter(n => Number.isInteger(n) && n > 0);
       try {
@@ -593,9 +578,8 @@ export default function ModsPage({
                 query: smart.apiQuery,
                 versions: selectedVersion ? [selectedVersion] : [],
                 loaders: effLoaders,
-                categories: selectedCategories,
-                environments: selectedEnvironments.length > 0 ? selectedEnvironments : null,
-                openSource: openSourceOnly ? true : null,
+                categoriesInclude,
+                categoriesExclude,
                 sortIndex: effSort,
                 offset: (currentPage - 1) * PAGE_SIZE,
                 limit: PAGE_SIZE
@@ -653,7 +637,7 @@ export default function ModsPage({
       searchSeqRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [source, contentType, query, selectedVersion, selectedLoaders, selectedCategories, selectedEnvironments, openSourceOnly, sortMode, currentPage, retryTick]);
+  }, [source, contentType, query, selectedVersion, selectedLoaders, categoryFilters, sortMode, currentPage, retryTick]);
 
   const goToPage = (pageNum: number) => {
     setCurrentPage(pageNum);
@@ -663,10 +647,8 @@ export default function ModsPage({
   const handleSourceChange = (nextSource: "modrinth" | "curseforge") => {
     if (nextSource === source) return;
     setSource(nextSource);
-    setSelectedCategories([]);
+    setCategoryFilters({});
     setSelectedLoaders([]);
-    setSelectedEnvironments([]);
-    setOpenSourceOnly(false);
     setCfCategoriesError("");
     if (
       selectedVersion &&
@@ -680,7 +662,7 @@ export default function ModsPage({
 
   const handleContentTypeToggle = (nextId: ContentKind) => {
     setContentType(prev => (prev === nextId ? null : nextId));
-    setSelectedCategories([]);
+    setCategoryFilters({});
     setSelectedLoaders([]);
     setCurrentPage(1);
   };
@@ -689,9 +671,7 @@ export default function ModsPage({
     setContentType(null);
     setSelectedVersion("");
     setSelectedLoaders([]);
-    setSelectedCategories([]);
-    setSelectedEnvironments([]);
-    setOpenSourceOnly(false);
+    setCategoryFilters({});
     setCfCategoriesError("");
     setQuery("");
     setCurrentPage(1);
@@ -1303,44 +1283,6 @@ export default function ModsPage({
           </div>
         </div>
 
-        {source === "modrinth" && (
-          <div className="sk-filter-section">
-            <span className="sk-filter-label">Entorno y licencia</span>
-            <div className="sk-filter-pills">
-              {ENV_OPTIONS.map(env => {
-                const isActive = selectedEnvironments.includes(env.id);
-                return (
-                  <button
-                    key={env.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    className={`sk-filter-pill ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedEnvironments(old => toggleInList(old, env.id));
-                      setCurrentPage(1);
-                    }}
-                  >
-                    {env.id === "client" ? <Monitor size={13} /> : <Server size={13} />}
-                    <span>{env.label}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                aria-pressed={openSourceOnly}
-                className={`sk-filter-pill ${openSourceOnly ? "active" : ""}`}
-                onClick={() => {
-                  setOpenSourceOnly(prev => !prev);
-                  setCurrentPage(1);
-                }}
-              >
-                <Code2 size={13} />
-                <span>Solo código abierto</span>
-              </button>
-            </div>
-          </div>
-        )}
-
         <div className="sk-filter-section" style={{ borderBottom: "none", marginBottom: 0 }}>
           <span className="sk-filter-label">Categorías</span>
           {source === "curseforge" ? (
@@ -1366,58 +1308,34 @@ export default function ModsPage({
             ) : cfCategories.length === 0 ? (
               <p className="sk-filter-hint">Sin categorías disponibles para este tipo.</p>
             ) : (
-              <div className="sk-filter-pills sk-cf-cats">
-                {cfCategories.map(cat => {
-                  const catKey = String(cat.id);
-                  const isActive = selectedCategories.includes(catKey);
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      aria-pressed={isActive}
-                      className={`sk-filter-pill ${isActive ? "active" : ""}`}
-                      onClick={() => {
-                        setSelectedCategories(old => toggleInList(old, catKey));
-                        setCurrentPage(1);
-                      }}
-                    >
-                      {cat.icon_url && (
-                        <img
-                          src={cat.icon_url}
-                          alt=""
-                          className="sk-cat-icon"
-                          loading="lazy"
-                          onError={e => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      )}
-                      <span>{cat.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <CategoryFilterList
+                items={cfCategories.map(cat => ({ id: String(cat.id), label: cat.name, iconUrl: cat.icon_url }))}
+                filters={categoryFilters}
+                allowExclude={false}
+                onCycle={id => {
+                  setCategoryFilters(prev => cycleCategoryFilter(prev, id, false));
+                  setCurrentPage(1);
+                }}
+                onSetMode={(id, mode) => {
+                  setCategoryFilters(prev => setCategoryFilterMode(prev, id, mode));
+                  setCurrentPage(1);
+                }}
+              />
             )
           ) : (
-            <div className="sk-filter-pills">
-              {CATEGORIES.map(cat => {
-                const isActive = selectedCategories.includes(cat.id);
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    className={`sk-filter-pill ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedCategories(old => toggleInList(old, cat.id));
-                      setCurrentPage(1);
-                    }}
-                  >
-                    <span>{cat.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <CategoryFilterList
+              items={getModrinthCategoriesForType(contentType)}
+              filters={categoryFilters}
+              allowExclude
+              onCycle={id => {
+                setCategoryFilters(prev => cycleCategoryFilter(prev, id, true));
+                setCurrentPage(1);
+              }}
+              onSetMode={(id, mode) => {
+                setCategoryFilters(prev => setCategoryFilterMode(prev, id, mode));
+                setCurrentPage(1);
+              }}
+            />
           )}
         </div>
       </aside>

@@ -7,7 +7,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Code2,
   Download,
   Filter,
   Globe,
@@ -15,13 +14,11 @@ import {
   LayoutGrid,
   List,
   LoaderCircle,
-  Monitor,
   Package,
   Palette,
   RefreshCw,
   ScrollText,
   Search,
-  Server,
   Sparkles,
   X
 } from "lucide-react";
@@ -32,6 +29,14 @@ import ProjectDetailView, { type ProjectVersionItem } from "./ProjectDetailView"
 import type { InstanceItem } from "./InstanceSettingsModal";
 import { ModrinthIcon as ModrinthLogo, CurseForgeIcon as CurseForgeLogo } from "./SourceLogos";
 import { prepareRemoteSmartQuery, rankRemoteSmartResults } from "./smartSearch";
+import {
+  CategoryFilterList,
+  cycleCategoryFilter,
+  getModrinthCategoriesForType,
+  setCategoryFilterMode,
+  splitCategoryFilters,
+  type CategoryFilterState
+} from "./categoryMeta";
 
 export interface InstalledContentItem {
   sha1?: string | null;
@@ -124,27 +129,8 @@ const CF_CLASS_IDS: Record<StoreKind, number> = {
   datapack: 6945
 };
 
-const ENV_OPTIONS = [
-  { id: "client", label: "Cliente" },
-  { id: "server", label: "Servidor" }
-];
-
 const toggleInList = (list: string[], val: string) =>
   list.includes(val) ? list.filter(x => x !== val) : [...list, val];
-
-const CATEGORIES = [
-  { id: "adventure", label: "Adventure" },
-  { id: "cursed", label: "Cursed" },
-  { id: "decoration", label: "Decoration" },
-  { id: "equipment", label: "Equipment" },
-  { id: "library", label: "Library" },
-  { id: "magic", label: "Magic" },
-  { id: "optimization", label: "Optimization" },
-  { id: "storage", label: "Storage" },
-  { id: "technology", label: "Technology" },
-  { id: "utility", label: "Utility" },
-  { id: "worldgen", label: "Worldgen" }
-];
 
 
 
@@ -400,9 +386,7 @@ export default function InstanceContentBrowser({
     const ld = instance.loader.toLowerCase();
     return LOADER_OPTIONS.some(l => l.id === ld) ? [ld] : [];
   });
-  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
-  const [selectedEnvironments, setSelectedEnvironments] = useState<string[]>([]);
-  const [openSourceOnly, setOpenSourceOnly] = useState(false);
+  const [categoryFilters, setCategoryFilters] = useState<CategoryFilterState>({});
   const [cfCategories, setCfCategories] = useState<CurseForgeCategory[]>([]);
   const [loadingCfCategories, setLoadingCfCategories] = useState(false);
   const [cfCategoriesError, setCfCategoriesError] = useState("");
@@ -466,7 +450,8 @@ export default function InstanceContentBrowser({
       setSmartHint(smart.hintLabel);
       const effSort = smart.isDescriptive ? "relevance" : sortMode;
       const effLoaders = kind === null || kind === "mod" ? selectedLoaders : [];
-      const cfCategoryIds = selectedCategories
+      const { include: categoriesInclude, exclude: categoriesExclude } = splitCategoryFilters(categoryFilters);
+      const cfCategoryIds = categoriesInclude
         .map(id => Number(id))
         .filter(n => Number.isInteger(n) && n > 0);
       try {
@@ -488,9 +473,8 @@ export default function InstanceContentBrowser({
                 query: smart.apiQuery,
                 versions: selectedVersion ? [selectedVersion] : [],
                 loaders: effLoaders,
-                categories: selectedCategories,
-                environments: selectedEnvironments.length > 0 ? selectedEnvironments : null,
-                openSource: openSourceOnly ? true : null,
+                categoriesInclude,
+                categoriesExclude,
                 sortIndex: effSort,
                 offset: (page - 1) * PAGE_SIZE,
                 limit: PAGE_SIZE
@@ -548,7 +532,7 @@ export default function InstanceContentBrowser({
       searchSeqRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [source, kind, query, selectedVersion, selectedLoaders, selectedCategories, selectedEnvironments, openSourceOnly, sortMode, page, retryTick]);
+  }, [source, kind, query, selectedVersion, selectedLoaders, categoryFilters, sortMode, page, retryTick]);
 
   const resolveInstallKind = (project: ModrinthProject): StoreKind => {
     if (kind) return kind;
@@ -562,10 +546,8 @@ export default function InstanceContentBrowser({
   const handleSourceChange = (nextSource: "modrinth" | "curseforge") => {
     if (nextSource === source) return;
     setSource(nextSource);
-    setSelectedCategories([]);
+    setCategoryFilters({});
     setSelectedLoaders([]);
-    setSelectedEnvironments([]);
-    setOpenSourceOnly(false);
     setCfCategoriesError("");
     if (
       selectedVersion &&
@@ -579,7 +561,7 @@ export default function InstanceContentBrowser({
 
   const handleKindToggle = (nextKind: StoreKind) => {
     setKind(prev => (prev === nextKind ? null : nextKind));
-    setSelectedCategories([]);
+    setCategoryFilters({});
     setSelectedLoaders([]);
     setPage(1);
   };
@@ -1021,9 +1003,7 @@ export default function InstanceContentBrowser({
               setQuery("");
               setKind(null);
               setSelectedLoaders([]);
-              setSelectedCategories([]);
-              setSelectedEnvironments([]);
-              setOpenSourceOnly(false);
+              setCategoryFilters({});
               setCfCategoriesError("");
               setSelectedVersion(instance.version);
               setPage(1);
@@ -1127,44 +1107,6 @@ export default function InstanceContentBrowser({
           </div>
         </div>
 
-        {source === "modrinth" && (
-          <div className="sk-filter-section">
-            <span className="sk-filter-label">Entorno y licencia</span>
-            <div className="sk-filter-pills">
-              {ENV_OPTIONS.map(env => {
-                const isActive = selectedEnvironments.includes(env.id);
-                return (
-                  <button
-                    key={env.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    className={`sk-filter-pill ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedEnvironments(old => toggleInList(old, env.id));
-                      setPage(1);
-                    }}
-                  >
-                    {env.id === "client" ? <Monitor size={13} /> : <Server size={13} />}
-                    <span>{env.label}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                aria-pressed={openSourceOnly}
-                className={`sk-filter-pill ${openSourceOnly ? "active" : ""}`}
-                onClick={() => {
-                  setOpenSourceOnly(prev => !prev);
-                  setPage(1);
-                }}
-              >
-                <Code2 size={13} />
-                <span>Solo código abierto</span>
-              </button>
-            </div>
-          </div>
-        )}
-
         <div className="sk-filter-section" style={{ borderBottom: "none", marginBottom: 0 }}>
           <span className="sk-filter-label">Categorías</span>
           {source === "curseforge" ? (
@@ -1190,58 +1132,34 @@ export default function InstanceContentBrowser({
             ) : cfCategories.length === 0 ? (
               <p className="sk-filter-hint">Sin categorías disponibles para este tipo.</p>
             ) : (
-              <div className="sk-filter-pills sk-cf-cats">
-                {cfCategories.map(cat => {
-                  const catKey = String(cat.id);
-                  const isActive = selectedCategories.includes(catKey);
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      aria-pressed={isActive}
-                      className={`sk-filter-pill ${isActive ? "active" : ""}`}
-                      onClick={() => {
-                        setSelectedCategories(old => toggleInList(old, catKey));
-                        setPage(1);
-                      }}
-                    >
-                      {cat.icon_url && (
-                        <img
-                          src={cat.icon_url}
-                          alt=""
-                          className="sk-cat-icon"
-                          loading="lazy"
-                          onError={e => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      )}
-                      <span>{cat.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <CategoryFilterList
+                items={cfCategories.map(cat => ({ id: String(cat.id), label: cat.name, iconUrl: cat.icon_url }))}
+                filters={categoryFilters}
+                allowExclude={false}
+                onCycle={id => {
+                  setCategoryFilters(prev => cycleCategoryFilter(prev, id, false));
+                  setPage(1);
+                }}
+                onSetMode={(id, mode) => {
+                  setCategoryFilters(prev => setCategoryFilterMode(prev, id, mode));
+                  setPage(1);
+                }}
+              />
             )
           ) : (
-            <div className="sk-filter-pills">
-              {CATEGORIES.map(cat => {
-                const isActive = selectedCategories.includes(cat.id);
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    className={`sk-filter-pill ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      setSelectedCategories(old => toggleInList(old, cat.id));
-                      setPage(1);
-                    }}
-                  >
-                    <span>{cat.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <CategoryFilterList
+              items={getModrinthCategoriesForType(kind)}
+              filters={categoryFilters}
+              allowExclude
+              onCycle={id => {
+                setCategoryFilters(prev => cycleCategoryFilter(prev, id, true));
+                setPage(1);
+              }}
+              onSetMode={(id, mode) => {
+                setCategoryFilters(prev => setCategoryFilterMode(prev, id, mode));
+                setPage(1);
+              }}
+            />
           )}
         </div>
       </aside>
