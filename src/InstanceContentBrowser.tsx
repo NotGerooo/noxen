@@ -37,6 +37,13 @@ import {
   splitCategoryFilters,
   type CategoryFilterState
 } from "./categoryMeta";
+import {
+  ActiveFiltersBar,
+  FilterPill,
+  readCfCategoriesCache,
+  writeCfCategoriesCache,
+  type ActiveFilterChip
+} from "./FilterControls";
 
 export interface InstalledContentItem {
   sha1?: string | null;
@@ -411,17 +418,29 @@ export default function InstanceContentBrowser({
       setCfCategoriesError("");
       return;
     }
+    const classId = CF_CLASS_IDS[kind];
+    if (cfCatRetryTick === 0) {
+      const cached = readCfCategoriesCache<CurseForgeCategory>(classId);
+      if (cached) {
+        setCfCategories(cached);
+        setLoadingCfCategories(false);
+        setCfCategoriesError("");
+        return;
+      }
+    }
     let active = true;
     setCfCategories([]);
     setLoadingCfCategories(true);
     setCfCategoriesError("");
     const cfKey = loadUiSettings().curseforgeApiKey || null;
     invoke<CurseForgeCategory[]>("get_curseforge_categories", {
-      classId: CF_CLASS_IDS[kind],
+      classId,
       apiKey: cfKey
     })
       .then(list => {
-        if (active) setCfCategories(Array.isArray(list) ? list : []);
+        const cleanList = Array.isArray(list) ? list : [];
+        if (cleanList.length > 0) writeCfCategoriesCache(classId, cleanList);
+        if (active) setCfCategories(cleanList);
       })
       .catch(err => {
         if (active) {
@@ -565,6 +584,62 @@ export default function InstanceContentBrowser({
     setSelectedLoaders([]);
     setPage(1);
   };
+
+  const showLoaders = kind === null || kind === "mod";
+
+  const clearActiveFilters = () => {
+    setSelectedVersion("");
+    setSelectedLoaders([]);
+    setCategoryFilters({});
+    setCfCategoriesError("");
+    setPage(1);
+  };
+
+  const activeFilterChips: ActiveFilterChip[] = [];
+  if (selectedVersion) {
+    activeFilterChips.push({
+      id: `ver:${selectedVersion}`,
+      label: `v${selectedVersion}`,
+      kind: "version",
+      onRemove: () => {
+        setSelectedVersion("");
+        setPage(1);
+      }
+    });
+  }
+  if (showLoaders) {
+    for (const ldId of selectedLoaders) {
+      const ldMeta = LOADER_OPTIONS.find(l => l.id === ldId);
+      activeFilterChips.push({
+        id: `loader:${ldId}`,
+        label: ldMeta ? ldMeta.label : ldId,
+        kind: "loader",
+        onRemove: () => {
+          setSelectedLoaders(old => old.filter(x => x !== ldId));
+          setPage(1);
+        }
+      });
+    }
+  }
+  for (const [catId, mode] of Object.entries(categoryFilters)) {
+    const catLabel =
+      source === "curseforge"
+        ? cfCategories.find(c => String(c.id) === catId)?.name ?? `#${catId}`
+        : getModrinthCategoriesForType(kind).find(c => c.id === catId)?.label ?? catId;
+    activeFilterChips.push({
+      id: `cat:${catId}`,
+      label: mode === "exclude" ? `Sin ${catLabel}` : catLabel,
+      kind: mode === "exclude" ? "exclude" : "category",
+      onRemove: () => {
+        setCategoryFilters(prev => {
+          const next = { ...prev };
+          delete next[catId];
+          return next;
+        });
+        setPage(1);
+      }
+    });
+  }
 
   const installProject = async (project: ModrinthProject) => {
     if (installingId) return;
@@ -831,6 +906,8 @@ export default function InstanceContentBrowser({
             </div>
           )}
 
+          <ActiveFiltersBar chips={activeFilterChips} onClearAll={clearActiveFilters} />
+
           {loading ? (
             <div className="mods-loading">
               <LoaderCircle className="mods-spinner" size={26} />
@@ -1042,18 +1119,14 @@ export default function InstanceContentBrowser({
           <div className="sk-filter-pills">
             {CONTENT_TYPES.map(item => {
               const Icon = item.icon;
-              const isActive = kind === item.id;
               return (
-                <button
+                <FilterPill
                   key={item.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  className={`sk-filter-pill ${isActive ? "active" : ""}`}
+                  label={item.label}
+                  icon={<Icon size={13} />}
+                  active={kind === item.id}
                   onClick={() => handleKindToggle(item.id)}
-                >
-                  <Icon size={13} />
-                  <span>{item.label}</span>
-                </button>
+                />
               );
             })}
             <button
@@ -1083,29 +1156,25 @@ export default function InstanceContentBrowser({
           />
         </div>
 
-        <div className="sk-filter-section">
-          <span className="sk-filter-label">Cargadores de mods</span>
-          <div className="sk-filter-pills">
-            {LOADER_OPTIONS.map(ld => {
-              const isActive = selectedLoaders.includes(ld.id);
-              return (
-                <button
+        {showLoaders && (
+          <div className="sk-filter-section">
+            <span className="sk-filter-label">Cargadores de mods</span>
+            <div className="sk-filter-pills">
+              {LOADER_OPTIONS.map(ld => (
+                <FilterPill
                   key={ld.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  className={`sk-filter-pill ${isActive ? "active" : ""}`}
+                  label={ld.label}
+                  icon={ld.renderIcon()}
+                  active={selectedLoaders.includes(ld.id)}
                   onClick={() => {
                     setSelectedLoaders(old => toggleInList(old, ld.id));
                     setPage(1);
                   }}
-                >
-                  {ld.renderIcon()}
-                  <span>{ld.label}</span>
-                </button>
-              );
-            })}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="sk-filter-section" style={{ borderBottom: "none", marginBottom: 0 }}>
           <span className="sk-filter-label">Categorías</span>

@@ -50,6 +50,7 @@ import {
   Volume2,
   WandSparkles,
   Wrench,
+  X,
   Zap,
   type LucideIcon
 } from "lucide-react";
@@ -341,11 +342,15 @@ export function CategoryFilterList({
                 <button
                   type="button"
                   className={`sk-cat-btn inc ${mode === "include" ? "active" : ""}`}
-                  aria-label={`Incluir ${item.label}`}
+                  aria-label={mode === "include" ? `Quitar ${item.label}` : `Incluir ${item.label}`}
                   aria-pressed={mode === "include"}
                   onClick={() => onSetMode(item.id, "include")}
                 >
-                  <Check size={13} strokeWidth={2.4} />
+                  {mode === "include" ? (
+                    <X size={11} strokeWidth={2.5} />
+                  ) : (
+                    <Check size={13} strokeWidth={2.4} />
+                  )}
                 </button>
                 {allowExclude && (
                   <button

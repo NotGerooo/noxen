@@ -1032,36 +1032,38 @@ pub async fn search_curseforge_paged(
                 break;
             }
         }
-        if clean_ids.len() == 1 {
-            params.push(("categoryId", clean_ids[0].to_string()));
-        } else if clean_ids.len() > 1 {
+        if !clean_ids.is_empty() {
             let joined = clean_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
             params.push(("categoryIds", format!("[{}]", joined)));
         }
     }
 
-    let mut cf_loaders: Vec<&str> = Vec::new();
-    for ld in &loaders {
-        let cf_loader = match ld.trim().to_lowercase().as_str() {
-            "forge" => Some("1"),
-            "fabric" => Some("4"),
-            "quilt" => Some("5"),
-            "neoforge" => Some("6"),
-            _ => None,
-        };
-        if let Some(code) = cf_loader {
-            if !cf_loaders.contains(&code) {
-                cf_loaders.push(code);
+    let supports_loaders = matches!(
+        project_type.as_deref().map(str::trim),
+        None | Some("") | Some("mod") | Some("modpack")
+    );
+    if supports_loaders {
+        let mut cf_loaders: Vec<&str> = Vec::new();
+        for ld in &loaders {
+            let cf_loader = match ld.trim().to_lowercase().as_str() {
+                "forge" => Some("1"),
+                "fabric" => Some("4"),
+                "quilt" => Some("5"),
+                "neoforge" => Some("6"),
+                _ => None,
+            };
+            if let Some(code) = cf_loader {
+                if !cf_loaders.contains(&code) {
+                    cf_loaders.push(code);
+                }
+            }
+            if cf_loaders.len() >= 5 {
+                break;
             }
         }
-        if cf_loaders.len() >= 5 {
-            break;
+        if !cf_loaders.is_empty() {
+            params.push(("modLoaderTypes", format!("[{}]", cf_loaders.join(","))));
         }
-    }
-    if cf_loaders.len() == 1 {
-        params.push(("modLoaderType", cf_loaders[0].into()));
-    } else if cf_loaders.len() > 1 {
-        params.push(("modLoaderTypes", format!("[{}]", cf_loaders.join(","))));
     }
 
     let using_proxy = cf_uses_proxy(&api_key);

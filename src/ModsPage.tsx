@@ -44,6 +44,13 @@ import {
   splitCategoryFilters,
   type CategoryFilterState
 } from "./categoryMeta";
+import {
+  ActiveFiltersBar,
+  FilterPill,
+  readCfCategoriesCache,
+  writeCfCategoriesCache,
+  type ActiveFilterChip
+} from "./FilterControls";
 
 type ModrinthProject = {
   project_id: string;
@@ -516,17 +523,29 @@ export default function ModsPage({
       setCfCategoriesError("");
       return;
     }
+    const classId = CF_CLASS_IDS[contentType];
+    if (cfCatRetryTick === 0) {
+      const cached = readCfCategoriesCache<CurseForgeCategory>(classId);
+      if (cached) {
+        setCfCategories(cached);
+        setLoadingCfCategories(false);
+        setCfCategoriesError("");
+        return;
+      }
+    }
     let active = true;
     setCfCategories([]);
     setLoadingCfCategories(true);
     setCfCategoriesError("");
     const cfKey = loadUiSettings().curseforgeApiKey || null;
     invoke<CurseForgeCategory[]>("get_curseforge_categories", {
-      classId: CF_CLASS_IDS[contentType],
+      classId,
       apiKey: cfKey
     })
       .then(list => {
-        if (active) setCfCategories(Array.isArray(list) ? list : []);
+        const cleanList = Array.isArray(list) ? list : [];
+        if (cleanList.length > 0) writeCfCategoriesCache(classId, cleanList);
+        if (active) setCfCategories(cleanList);
       })
       .catch(err => {
         if (active) {
@@ -676,6 +695,62 @@ export default function ModsPage({
     setQuery("");
     setCurrentPage(1);
   };
+
+  const showLoaders = contentType === null || contentType === "mod" || contentType === "modpack";
+
+  const clearActiveFilters = () => {
+    setSelectedVersion("");
+    setSelectedLoaders([]);
+    setCategoryFilters({});
+    setCfCategoriesError("");
+    setCurrentPage(1);
+  };
+
+  const activeFilterChips: ActiveFilterChip[] = [];
+  if (selectedVersion) {
+    activeFilterChips.push({
+      id: `ver:${selectedVersion}`,
+      label: `v${selectedVersion}`,
+      kind: "version",
+      onRemove: () => {
+        setSelectedVersion("");
+        setCurrentPage(1);
+      }
+    });
+  }
+  if (showLoaders) {
+    for (const ldId of selectedLoaders) {
+      const ldMeta = LOADER_OPTIONS.find(l => l.id === ldId);
+      activeFilterChips.push({
+        id: `loader:${ldId}`,
+        label: ldMeta ? ldMeta.label : ldId,
+        kind: "loader",
+        onRemove: () => {
+          setSelectedLoaders(old => old.filter(x => x !== ldId));
+          setCurrentPage(1);
+        }
+      });
+    }
+  }
+  for (const [catId, mode] of Object.entries(categoryFilters)) {
+    const catLabel =
+      source === "curseforge"
+        ? cfCategories.find(c => String(c.id) === catId)?.name ?? `#${catId}`
+        : getModrinthCategoriesForType(contentType).find(c => c.id === catId)?.label ?? catId;
+    activeFilterChips.push({
+      id: `cat:${catId}`,
+      label: mode === "exclude" ? `Sin ${catLabel}` : catLabel,
+      kind: mode === "exclude" ? "exclude" : "category",
+      onRemove: () => {
+        setCategoryFilters(prev => {
+          const next = { ...prev };
+          delete next[catId];
+          return next;
+        });
+        setCurrentPage(1);
+      }
+    });
+  }
 
   const installModpackAuto = async (mod: ModrinthProject) => {
     if (installingModpackRef.current || installingModpackId) return;
@@ -1037,6 +1112,8 @@ export default function ModsPage({
             </div>
           )}
 
+          <ActiveFiltersBar chips={activeFilterChips} onClearAll={clearActiveFilters} />
+
           {false ? (
             <div className="nx-empty-library">
               <h3>CurseForge</h3>
@@ -1225,18 +1302,14 @@ export default function ModsPage({
           <div className="sk-filter-pills">
             {CONTENT_TYPES.map(item => {
               const Icon = item.icon;
-              const isActive = contentType === item.id;
               return (
-                <button
+                <FilterPill
                   key={item.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  className={`sk-filter-pill ${isActive ? "active" : ""}`}
+                  label={item.label}
+                  icon={<Icon size={13} />}
+                  active={contentType === item.id}
                   onClick={() => handleContentTypeToggle(item.id)}
-                >
-                  <Icon size={13} />
-                  <span>{item.label}</span>
-                </button>
+                />
               );
             })}
           </div>
@@ -1259,29 +1332,25 @@ export default function ModsPage({
           />
         </div>
 
-        <div className="sk-filter-section">
-          <span className="sk-filter-label">Cargadores de mods</span>
-          <div className="sk-filter-pills">
-            {LOADER_OPTIONS.map(ld => {
-              const isActive = selectedLoaders.includes(ld.id);
-              return (
-                <button
+        {showLoaders && (
+          <div className="sk-filter-section">
+            <span className="sk-filter-label">Cargadores de mods</span>
+            <div className="sk-filter-pills">
+              {LOADER_OPTIONS.map(ld => (
+                <FilterPill
                   key={ld.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  className={`sk-filter-pill ${isActive ? "active" : ""}`}
+                  label={ld.label}
+                  icon={ld.renderIcon()}
+                  active={selectedLoaders.includes(ld.id)}
                   onClick={() => {
                     setSelectedLoaders(old => toggleInList(old, ld.id));
                     setCurrentPage(1);
                   }}
-                >
-                  {ld.renderIcon()}
-                  <span>{ld.label}</span>
-                </button>
-              );
-            })}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="sk-filter-section" style={{ borderBottom: "none", marginBottom: 0 }}>
           <span className="sk-filter-label">Categorías</span>
