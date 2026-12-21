@@ -980,6 +980,7 @@ pub async fn search_curseforge_paged(
     versions: Vec<String>,
     loaders: Vec<String>,
     category_ids: Option<Vec<u32>>,
+    exclude_category_ids: Option<Vec<u32>>,
     sort_index: String,
     offset: Option<u32>,
     limit: Option<u32>,
@@ -1022,19 +1023,27 @@ pub async fn search_curseforge_paged(
             params.push(("gameVersion", v.trim().to_string()));
         }
     }
+    let mut include_ids: Vec<u32> = Vec::new();
     if let Some(cats) = category_ids {
-        let mut clean_ids: Vec<u32> = Vec::new();
         for cat_id in cats {
-            if cat_id > 0 && !clean_ids.contains(&cat_id) {
-                clean_ids.push(cat_id);
+            if cat_id > 0 && !include_ids.contains(&cat_id) {
+                include_ids.push(cat_id);
             }
-            if clean_ids.len() >= 10 {
+            if include_ids.len() >= 10 {
                 break;
             }
         }
-        if !clean_ids.is_empty() {
-            let joined = clean_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+        if !include_ids.is_empty() {
+            let joined = include_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
             params.push(("categoryIds", format!("[{}]", joined)));
+        }
+    }
+    let mut exclude_set: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    if let Some(exc_cats) = exclude_category_ids {
+        for cat_id in exc_cats {
+            if cat_id > 0 && !include_ids.contains(&cat_id) {
+                exclude_set.insert(cat_id);
+            }
         }
     }
 
@@ -1068,34 +1077,119 @@ pub async fn search_curseforge_paged(
 
     let using_proxy = cf_uses_proxy(&api_key);
     let url = format!("{}/mods/search", cf_base_url(&api_key));
-    let cache_key = format!(
-        "{}|{}",
-        url,
-        params.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("&")
-    );
+    let req_offset = offset.unwrap_or(0);
+    let req_limit = limit.unwrap_or(21).clamp(1, 50);
 
-    let response = if let Some(cached) = cf_search_cache_get(&cache_key) {
-        cached
+    let (filtered_items, total_hits): (Vec<serde_json::Value>, u64) = if exclude_set.is_empty() {
+        let cache_key = format!(
+            "{}|{}",
+            url,
+            params.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("&")
+        );
+        let response = if let Some(cached) = cf_search_cache_get(&cache_key) {
+            cached
+        } else {
+            let fetched = send_json_with_retry(
+                || {
+                    cf_apply_auth(
+                        api_http_client()
+                            .get(&url)
+                            .header("Accept", "application/json")
+                            .query(&params),
+                        &api_key,
+                    )
+                },
+                "CurseForge",
+                using_proxy,
+            )
+            .await?;
+            cf_search_cache_put(cache_key, fetched.clone());
+            fetched
+        };
+        let arr = response["data"].as_array().ok_or("Respuesta inválida de CurseForge")?;
+        let total = response["pagination"]["totalCount"].as_u64().unwrap_or(0);
+        (arr.clone(), total)
     } else {
-        let fetched = send_json_with_retry(
-            || {
-                cf_apply_auth(
-                    api_http_client()
-                        .get(&url)
-                        .header("Accept", "application/json")
-                        .query(&params),
-                    &api_key,
+        let start_scan: u32 = if (req_offset as usize) < 250 { 0 } else { req_offset };
+        let skip_count: usize = if start_scan == 0 { req_offset as usize } else { 0 };
+        let needed: usize = skip_count.saturating_add(req_limit as usize);
+        let mut scan_index = start_scan;
+        let mut kept: Vec<serde_json::Value> = Vec::new();
+        let mut excluded_seen: u64 = 0;
+        let mut raw_total: u64 = 0;
+        let mut batches: usize = 0;
+        while kept.len() < needed && batches < 6 {
+            let mut batch_params = params.clone();
+            for (k, v) in batch_params.iter_mut() {
+                if *k == "index" {
+                    *v = scan_index.to_string();
+                } else if *k == "pageSize" {
+                    *v = "50".to_string();
+                }
+            }
+            let cache_key = format!(
+                "{}|{}",
+                url,
+                batch_params.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("&")
+            );
+            let response = if let Some(cached) = cf_search_cache_get(&cache_key) {
+                cached
+            } else {
+                let fetched = send_json_with_retry(
+                    || {
+                        cf_apply_auth(
+                            api_http_client()
+                                .get(&url)
+                                .header("Accept", "application/json")
+                                .query(&batch_params),
+                            &api_key,
+                        )
+                    },
+                    "CurseForge",
+                    using_proxy,
                 )
-            },
-            "CurseForge",
-            using_proxy,
-        )
-        .await?;
-        cf_search_cache_put(cache_key, fetched.clone());
-        fetched
+                .await?;
+                cf_search_cache_put(cache_key, fetched.clone());
+                fetched
+            };
+            let arr = response["data"].as_array().ok_or("Respuesta inválida de CurseForge")?;
+            raw_total = response["pagination"]["totalCount"].as_u64().unwrap_or(raw_total);
+            let arr_len = arr.len();
+            for item in arr {
+                let has_excluded = item["categories"]
+                    .as_array()
+                    .map(|cats| {
+                        cats.iter().any(|c| {
+                            c["id"]
+                                .as_u64()
+                                .and_then(|id| u32::try_from(id).ok())
+                                .map(|id| exclude_set.contains(&id))
+                                .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false);
+                if has_excluded {
+                    excluded_seen += 1;
+                } else {
+                    kept.push(item.clone());
+                }
+            }
+            scan_index = scan_index.saturating_add(arr_len as u32);
+            batches += 1;
+            if arr_len < 50 || (raw_total > 0 && (scan_index as u64) >= raw_total) {
+                break;
+            }
+        }
+        let adjusted_total = if start_scan == 0 && (raw_total == 0 || (scan_index as u64) >= raw_total) {
+            kept.len() as u64
+        } else {
+            raw_total.saturating_sub(excluded_seen)
+        };
+        let page_items = kept.into_iter().skip(skip_count).take(req_limit as usize).collect::<Vec<_>>();
+        (page_items, adjusted_total)
     };
 
-    let data = response["data"].as_array().ok_or("Respuesta inválida de CurseForge")?;
+    let data = &filtered_items;
     let hits = data.iter().map(|item| {
         let screenshots = item["screenshots"].as_array()
             .map(|arr| arr.iter().filter_map(|s| s["thumbnailUrl"].as_str().or_else(|| s["url"].as_str()).map(String::from)).collect::<Vec<_>>())
@@ -1128,7 +1222,7 @@ pub async fn search_curseforge_paged(
         }
     }).collect();
 
-    let total_hits = response["pagination"]["totalCount"].as_u64().unwrap_or(0);
+    // total_hits ya calculado arriba (incluyendo filtro de exclusion cuando aplica)
     Ok(ModrinthSearchResponse { hits, total_hits })
 }
 

@@ -1277,33 +1277,14 @@ html[data-sk-theme="light"] .sk-source-switch button.src-cf svg { color: #c2410c
 }
 
 .sk-cat-row.include {
-  background: rgba(var(--nx-accent-rgb, 239, 68, 68), 0.20);
-  border-color: var(--nx-accent, #ef4444);
+  background: #141419;
+  border-color: rgba(52, 211, 153, 0.32);
   color: #ffffff;
-  box-shadow: 0 0 0 1px rgba(var(--nx-accent-rgb, 239, 68, 68), 0.24);
 }
 
 .sk-cat-row.include:hover {
-  background: rgba(var(--nx-accent-rgb, 239, 68, 68), 0.28);
-  border-color: var(--nx-accent-hover, var(--nx-accent, #f87171));
-}
-
-.sk-cat-row.include .sk-cat-btn.inc.active {
-  color: #ffffff;
-  background: rgba(var(--nx-accent-rgb, 239, 68, 68), 0.28);
-  border-color: rgba(var(--nx-accent-rgb, 239, 68, 68), 0.55);
-}
-
-html[data-sk-theme="light"] .sk-cat-row.include {
-  background: var(--nx-accent, #ef4444);
-  border-color: var(--nx-accent, #ef4444);
-  color: #ffffff;
-}
-
-html[data-sk-theme="light"] .sk-cat-row.include .sk-cat-btn.inc.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.18);
-  border-color: rgba(255, 255, 255, 0.35);
+  background: #1a1b22;
+  border-color: rgba(52, 211, 153, 0.48);
 }
 
 .sk-cat-row.exclude {

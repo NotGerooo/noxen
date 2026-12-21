@@ -473,6 +473,9 @@ export default function InstanceContentBrowser({
       const cfCategoryIds = categoriesInclude
         .map(id => Number(id))
         .filter(n => Number.isInteger(n) && n > 0);
+      const cfExcludeCategoryIds = categoriesExclude
+        .map(id => Number(id))
+        .filter(n => Number.isInteger(n) && n > 0);
       try {
         const searchTask =
           source === "curseforge"
@@ -482,6 +485,7 @@ export default function InstanceContentBrowser({
                 versions: selectedVersion ? [selectedVersion] : [],
                 loaders: effLoaders,
                 categoryIds: cfCategoryIds.length > 0 ? cfCategoryIds : null,
+                excludeCategoryIds: cfExcludeCategoryIds.length > 0 ? cfExcludeCategoryIds : null,
                 sortIndex: effSort,
                 offset: (page - 1) * PAGE_SIZE,
                 limit: PAGE_SIZE,
@@ -1204,9 +1208,9 @@ export default function InstanceContentBrowser({
               <CategoryFilterList
                 items={cfCategories.map(cat => ({ id: String(cat.id), label: cat.name, iconUrl: cat.icon_url }))}
                 filters={categoryFilters}
-                allowExclude={false}
+                allowExclude
                 onCycle={id => {
-                  setCategoryFilters(prev => cycleCategoryFilter(prev, id, false));
+                  setCategoryFilters(prev => cycleCategoryFilter(prev, id, true));
                   setPage(1);
                 }}
                 onSetMode={(id, mode) => {

@@ -50,7 +50,6 @@ import {
   Volume2,
   WandSparkles,
   Wrench,
-  X,
   Zap,
   type LucideIcon
 } from "lucide-react";
@@ -346,11 +345,7 @@ export function CategoryFilterList({
                   aria-pressed={mode === "include"}
                   onClick={() => onSetMode(item.id, "include")}
                 >
-                  {mode === "include" ? (
-                    <X size={11} strokeWidth={2.5} />
-                  ) : (
-                    <Check size={13} strokeWidth={2.4} />
-                  )}
+                  <Check size={13} strokeWidth={2.4} />
                 </button>
                 {allowExclude && (
                   <button
@@ -375,7 +370,7 @@ export function CategoryFilterList({
       {tip &&
         createPortal(
           <div className="sk-cat-tooltip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
-            Exclude
+            Excluir
           </div>,
           document.body
         )}
