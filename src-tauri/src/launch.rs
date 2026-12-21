@@ -9,7 +9,7 @@ use crate::models::*;
 use crate::utils::*;
 use crate::stores::load_launcher_settings;
 use crate::instances::{flush_instance_playtime, load_instances, record_playtime_session_only};
-use crate::java::{detect_java, ensure_java_for_mc};
+use crate::java::{detect_java, ensure_java_for_mc, ensure_java_major, java_exe_major, required_java_for_instance};
 
 #[cfg(target_os = "windows")]
 pub(crate) fn is_minecraft_window_ready(target_pid: u32) -> bool {
@@ -948,6 +948,29 @@ pub async fn launch_instance(
         }
     }
 
+    let required_java = {
+        let mc_clone = minecraft.clone();
+        let gd_clone = game_directory.clone();
+        let ver_clone = version.clone();
+        let mut req = tokio::task::spawn_blocking(move || {
+            required_java_for_instance(&mc_clone, &gd_clone, &ver_clone)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        for json_val in [&profile, &base] {
+            if let Some(m) = json_val["javaVersion"]["majorVersion"].as_u64() {
+                if (8..=99).contains(&m) {
+                    req = req.max(m as u32);
+                }
+            }
+        }
+        req
+    };
+    let _ = app.emit(
+        "install-progress",
+        format!("Detectado: esta instancia requiere Java {required_java}"),
+    );
+
     let inst_java = inst_cfg.as_ref().and_then(|i| i.java_path.as_deref()).map(str::trim).filter(|s| !s.is_empty());
     let global_java = launcher_settings.java_path.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let java = if let Some(custom_path) = inst_java.or(global_java) {
@@ -955,13 +978,31 @@ pub async fn launch_instance(
         if !custom.exists() || !custom.is_file() {
             return Err("La ruta de Java configurada no existe. Corrígela en Ajustes.".into());
         }
+        if let Some(custom_major) = java_exe_major(&custom) {
+            if custom_major < required_java {
+                return Err(format!(
+                    "Esta instancia necesita Java {required_java}, tu Java personalizado es {custom_major}. Deja la ruta vacía para usar el automático."
+                ));
+            }
+        }
         custom
     } else if launcher_settings.auto_manage_java {
-        ensure_java_for_mc(&client, &app, &minecraft, &version).await?
+        ensure_java_major(&client, &app, &minecraft, required_java).await?
     } else if let Some(detected_path) = detect_java().path {
-        PathBuf::from(detected_path)
+        let detected_exe = PathBuf::from(&detected_path);
+        if let Some(det_major) = java_exe_major(&detected_exe) {
+            if (required_java >= 21 && det_major >= required_java)
+                || (required_java < 21 && det_major == required_java)
+            {
+                detected_exe
+            } else {
+                ensure_java_major(&client, &app, &minecraft, required_java).await?
+            }
+        } else {
+            detected_exe
+        }
     } else {
-        ensure_java_for_mc(&client, &app, &minecraft, &version).await?
+        ensure_java_major(&client, &app, &minecraft, required_java).await?
     };
 
     let pre_hook = inst_cfg

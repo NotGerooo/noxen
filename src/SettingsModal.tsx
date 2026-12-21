@@ -444,7 +444,7 @@ export default function SettingsModal({
                 <span className="sk-section-label">Memoria y selección automática</span>
                 <div className="sk-group-card">
                   <div className="sk-setting-row">
-                    <div className="sk-setting-copy"><strong>Selección automática de Java</strong><span>Usa Java 21 para 1.20.5+/26.x, Java 17 para 1.18-1.20.4 y Java 8 para antiguas</span></div>
+                    <div className="sk-setting-copy"><strong>Selección automática de Java</strong><span>Usa Java 25 si los mods o el perfil lo requieren, Java 21 para 1.20.5+/26.x, Java 17 para 1.18-1.20.4 y Java 8 para antiguas</span></div>
                     <button type="button" className={`sk-switch ${ui.autoManageJava ? "on" : ""}`} onClick={() => updateUi("autoManageJava", !ui.autoManageJava)}><span className="sk-switch-thumb" /></button>
                   </div>
                   <div className="sk-setting-row vertical">

@@ -171,7 +171,7 @@ pub(crate) fn is_java_compatible_major(exe: &Path, required_major: u32) -> bool 
         }
         let major = info.version.as_deref().map(parse_java_major).unwrap_or(0);
         if required_major >= 21 {
-            return major >= 21;
+            return major >= required_major;
         }
         return major == required_major;
     }
@@ -232,13 +232,230 @@ pub(crate) fn find_exact_local_java(minecraft: &Path, required_major: u32) -> Op
     None
 }
 
+pub(crate) fn java_exe_major(exe: &Path) -> Option<u32> {
+    if !exe.is_file() {
+        return None;
+    }
+    let info = validate_java(exe.to_string_lossy().to_string()).ok()?;
+    if !info.installed {
+        return None;
+    }
+    let major = info.version.as_deref().map(parse_java_major).unwrap_or(0);
+    if major > 0 { Some(major) } else { None }
+}
+
+fn class_major_to_java(major: u16) -> u32 {
+    match major {
+        52 => 8,
+        61 => 17,
+        65 => 21,
+        66 => 22,
+        67 => 23,
+        68 => 24,
+        69 => 25,
+        _ => 0,
+    }
+}
+
+fn parse_java_dep_str(spec: &str) -> u32 {
+    let mut best: u32 = 0;
+    for raw_token in spec.split_whitespace() {
+        let token = raw_token.trim_matches(|c: char| c == ',' || c == ';');
+        if token.is_empty() || token == "*" || token.starts_with('<') || token.starts_with("!=") {
+            continue;
+        }
+        let mut is_strict_gt = false;
+        let rest = if let Some(r) = token.strip_prefix(">=") {
+            r
+        } else if let Some(r) = token.strip_prefix("==") {
+            r
+        } else if let Some(r) = token.strip_prefix('>') {
+            is_strict_gt = true;
+            r
+        } else if let Some(r) = token.strip_prefix('=') {
+            r
+        } else if let Some(r) = token.strip_prefix('^') {
+            r
+        } else if let Some(r) = token.strip_prefix('~') {
+            r
+        } else {
+            token
+        };
+        let mut nums = rest
+            .split('.')
+            .take(2)
+            .map(|part| {
+                let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse::<u32>().ok()
+            });
+        let first = match nums.next().flatten() {
+            Some(v) => v,
+            None => continue,
+        };
+        let second = nums.next().flatten();
+        let mut major = if first == 1 {
+            second.unwrap_or(8)
+        } else {
+            first
+        };
+        if is_strict_gt && major > 0 {
+            major = major.saturating_add(1);
+        }
+        if (8..=99).contains(&major) {
+            best = best.max(major);
+        }
+    }
+    best
+}
+
+fn parse_fabric_java_requirement(val: &serde_json::Value) -> u32 {
+    match val {
+        serde_json::Value::String(s) => parse_java_dep_str(s),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(parse_java_dep_str)
+            .max()
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn read_mod_jar_java_major(jar_path: &Path) -> u32 {
+    use std::io::Read;
+    let file = match fs::File::open(jar_path) {
+        Ok(f) => f,
+        Err(_) => return 0,
+    };
+    let mut archive = match zip::ZipArchive::new(file) {
+        Ok(a) => a,
+        Err(_) => return 0,
+    };
+    let mut required: u32 = 0;
+
+    {
+        if let Ok(entry) = archive.by_name("fabric.mod.json") {
+            if let Ok(meta) = serde_json::from_reader::<_, serde_json::Value>(entry) {
+                let java_dep = &meta["depends"]["java"];
+                required = required.max(parse_fabric_java_requirement(java_dep));
+            }
+        }
+    }
+
+    let mut checked_classes: usize = 0;
+    let mut header = [0u8; 8];
+    for idx in 0..archive.len() {
+        if checked_classes >= 5 {
+            break;
+        }
+        let mut entry = match archive.by_index(idx) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name();
+        if !name.ends_with(".class") {
+            continue;
+        }
+        if name.as_bytes().len() >= 9 && name.as_bytes()[..9].eq_ignore_ascii_case(b"META-INF/") {
+            continue;
+        }
+        if entry.read_exact(&mut header).is_err() {
+            continue;
+        }
+        checked_classes += 1;
+        if header[0] == 0xCA && header[1] == 0xFE && header[2] == 0xBA && header[3] == 0xBE {
+            let class_major = u16::from_be_bytes([header[6], header[7]]);
+            required = required.max(class_major_to_java(class_major));
+        }
+    }
+
+    required
+}
+
+fn required_java_from_mods(game_dir: &Path) -> u32 {
+    let mods_dir = game_dir.join("mods");
+    let entries = match fs::read_dir(&mods_dir) {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    let mut required: u32 = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let lower_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !lower_name.ends_with(".jar") {
+            continue;
+        }
+        required = required.max(read_mod_jar_java_major(&path));
+    }
+    required
+}
+
+fn read_json_java_major(minecraft: &Path, version_id: &str) -> u32 {
+    let mut best: u32 = 0;
+    let mut current = Some(version_id.to_string());
+    let mut depth = 0usize;
+    while let Some(id) = current.take() {
+        if depth >= 4 {
+            break;
+        }
+        depth += 1;
+        let json_path = minecraft
+            .join("versions")
+            .join(&id)
+            .join(format!("{id}.json"));
+        let bytes = match fs::read(&json_path) {
+            Ok(b) => b,
+            Err(_) => break,
+        };
+        let parsed: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(_) => break,
+        };
+        if let Some(m) = parsed["javaVersion"]["majorVersion"].as_u64() {
+            if (8..=99).contains(&m) {
+                best = best.max(m as u32);
+            }
+        }
+        current = parsed["inheritsFrom"]
+            .as_str()
+            .filter(|s| !s.is_empty() && *s != id)
+            .map(String::from);
+    }
+    best
+}
+
+pub(crate) fn required_java_for_instance(
+    minecraft: &Path,
+    game_dir: &Path,
+    mc_version: &str,
+) -> u32 {
+    let from_mc = required_java_major(mc_version);
+    let from_json = read_json_java_major(minecraft, mc_version);
+    let from_mods = required_java_from_mods(game_dir);
+    from_mc.max(from_json).max(from_mods)
+}
+
 pub(crate) async fn ensure_java_for_mc(
     client: &reqwest::Client,
     app: &AppHandle,
     minecraft: &Path,
     mc_version: &str,
 ) -> Result<PathBuf, String> {
-    let required = required_java_major(mc_version);
+    ensure_java_major(client, app, minecraft, required_java_major(mc_version)).await
+}
+
+pub(crate) async fn ensure_java_major(
+    client: &reqwest::Client,
+    app: &AppHandle,
+    minecraft: &Path,
+    required: u32,
+) -> Result<PathBuf, String> {
     if let Some(found) = find_exact_local_java(minecraft, required) {
         return Ok(found);
     }
