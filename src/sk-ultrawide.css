@@ -1,0 +1,97 @@
+/* === LAYOUT ULTRAWIDE (21:9 / 32:9, sin afectar 16:9 ni 16:10) === */
+@media (min-aspect-ratio: 21/10) and (min-width: 1900px) {
+  .sk-home,
+  .sk-inst-page,
+  .sk-content-inner {
+    max-width: 1900px;
+  }
+
+  .sk-skins-page {
+    max-width: 1500px;
+  }
+
+  .sk-left-rail {
+    width: 92px;
+  }
+
+  .sk-rail-item {
+    width: 54px;
+    height: 54px;
+  }
+
+  .sk-rail-item::before {
+    left: 63px;
+  }
+
+  .sk-rail-item::after {
+    left: 73px;
+  }
+
+  .sk-right-rail,
+  .sk-info-rail,
+  .sk-filters-rail {
+    width: 380px;
+  }
+
+  .sk-content-shell {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+
+  .sk-inst-browser-overlay {
+    left: 112px;
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+
+  .sk-content-grid,
+  .sk-browser-grid:not(.list),
+  .sk-lib-grid:not(.list),
+  .sk-gallery-grid,
+  .sk-pd-gallery-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .sk-center {
+    padding: 32px 44px;
+  }
+
+  .sk-home-header h1 {
+    font-size: clamp(24px, 2.2vw, 28px);
+  }
+
+  .sk-inst-hero-title,
+  .sk-inst-hero-title-input {
+    font-size: 28px;
+  }
+
+  .sk-pd-title-row h1 {
+    font-size: 24px;
+  }
+
+  .sk-content-banner {
+    height: 150px;
+  }
+
+  .sk-browser-grid:not(.list) .sk-browser-banner {
+    height: 140px;
+  }
+
+  .sk-inst-hero-top {
+    gap: 24px;
+    padding: 26px 32px;
+  }
+
+  .sk-pd-ver-head,
+  .sk-pd-ver-row {
+    grid-template-columns: 2.2fr 1fr 1fr 1.15fr 1.15fr auto;
+    gap: 18px;
+    padding: 13px 20px;
+  }
+}
+
+@media (min-aspect-ratio: 21/10) and (min-width: 2800px) {
+  .sk-content-grid,
+  .sk-browser-grid:not(.list),
+  .sk-lib-grid:not(.list) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}

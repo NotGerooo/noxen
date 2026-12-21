@@ -47,6 +47,7 @@ import { applyAppearanceToDom, loadUiSettings, saveUiSettings } from "./settings
 import { ambientMusic } from "./ambientMusic";
 import { APP_VERSION } from "./appVersion";
 import { applyPendingSkin } from "./installPrefs";
+import "./sk-ultrawide.css";
 
 type Page = "Home" | "Instancias" | "Mods" | "Skins";
 
@@ -138,7 +139,33 @@ function SocialIconsBar({
 
 function App() {
   const [page, setPage] = useState<Page>("Home");
+  const [isMaximized, setIsMaximized] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    const win = getCurrentWindow();
+
+    const syncMaximized = () => {
+      void win.isMaximized().then(max => {
+        if (active) setIsMaximized(max);
+      }).catch(() => {});
+    };
+
+    syncMaximized();
+    void win.onResized(() => {
+      syncMaximized();
+    }).then(fn => {
+      if (active) unlisten = fn;
+      else fn();
+    }).catch(() => {});
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
   const [instance, setInstance] = useState("");
   const [version, setVersion] = useState("");
   const [selectedLoader, setSelectedLoader] = useState("Fabric");
@@ -804,9 +831,19 @@ function App() {
             <button
               className="sk-win-btn"
               onClick={() => getCurrentWindow().toggleMaximize().catch(() => {})}
-              aria-label="Maximizar"
+              aria-label={isMaximized ? "Restaurar" : "Maximizar"}
+              title={isMaximized ? "Restaurar" : "Maximizar"}
             >
-              <span><Square size={11} /></span>
+              <span>
+                {isMaximized ? (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
+                    <path d="M3.5 3.5V1.5h7v7h-2" />
+                    <rect x="1.5" y="3.5" width="7" height="7" rx="1" />
+                  </svg>
+                ) : (
+                  <Square size={11} />
+                )}
+              </span>
             </button>
             <button
               className="sk-win-btn close"
