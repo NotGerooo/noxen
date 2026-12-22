@@ -15,10 +15,15 @@ import {
   RotateCw,
   ShieldCheck,
   Shirt,
+  ExternalLink,
+  LogIn,
+  LogOut,
+  RefreshCw,
   Trash2,
   Upload,
   UserPlus,
-  Users
+  Users,
+  WifiOff
 } from "lucide-react";
 import {
   AccountsState,
@@ -37,6 +42,9 @@ import {
   loadOfficialDefaultTextures,
   renderOfficial3DThumbnails
 } from "./defaultSkins";
+import NoxenLogo from "./NoxenLogo";
+import AddAccountModal, { type CreateOfflineAccountInput } from "./AddAccountModal";
+import { INITIAL_NOXEN_AUTH, type NoxenAuthSnapshot, cancelNoxenLogin, getNoxenAuthState, logoutNoxenAccount, refreshNoxenSession, startNoxenLogin, subscribeNoxenAuth } from "./noxenAuth";
 
 interface InstanceSummary {
   id: string;
@@ -83,8 +91,26 @@ export default function SkinsPage({
   const [importNick, setImportNick] = useState("");
   const [importing, setImporting] = useState(false);
 
-  const [newAccountName, setNewAccountName] = useState("");
-  const newAccountInputRef = useRef<HTMLInputElement>(null);
+  const [noxenAuth, setNoxenAuth] = useState<NoxenAuthSnapshot>(INITIAL_NOXEN_AUTH);
+  const [noxenBusy, setNoxenBusy] = useState(false);
+  const [noxenAvatarBroken, setNoxenAvatarBroken] = useState(false);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addModalTab, setAddModalTab] = useState<"offline" | "noxen">("offline");
+  const [noxenAccentFg, setNoxenAccentFg] = useState("#ffffff");
+  useEffect(() => {
+    let alive = true; let unsub: (() => void) | null = null;
+    const calcFg = () => {
+      const parts = getComputedStyle(document.documentElement).getPropertyValue("--nx-accent-rgb").trim().split(",").map(s => Number(s.trim()));
+      if (parts.length !== 3 || parts.some(n => Number.isNaN(n))) { setNoxenAccentFg("#ffffff"); return; }
+      const [r, g, b] = parts.map(v => { const c = Math.max(0, Math.min(255, v)) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+      setNoxenAccentFg(0.2126 * r + 0.7152 * g + 0.0722 * b > 0.28 ? "#11131a" : "#ffffff");
+    };
+    calcFg();
+    void getNoxenAuthState().then(s => { if (alive) setNoxenAuth(s); }).catch(() => {});
+    void subscribeNoxenAuth(s => { if (alive) { setNoxenAuth(s); setNoxenAvatarBroken(false); } }).then(fn => { if (alive) unsub = fn; else fn(); }).catch(() => {});
+    window.addEventListener("noxen-settings-updated", calcFg);
+    return () => { alive = false; if (unsub) unsub(); window.removeEventListener("noxen-settings-updated", calcFg); };
+  }, []);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
 
@@ -239,48 +265,26 @@ export default function SkinsPage({
     }
   };
 
-  const createAccount = async () => {
-    const clean = newAccountName.replace(/[^a-zA-Z0-9_]/g, "").trim();
-    if (!clean) {
-      newAccountInputRef.current?.focus();
-      onToast?.("Escribe el nombre de jugador para la nueva cuenta");
-      return;
-    }
-    if (accountsState.accounts.some(a => a.username.toLowerCase() === clean.toLowerCase())) {
-      onToast?.("Ya existe una cuenta con ese nombre");
-      return;
-    }
-    try {
-      const baseSkin = officialSkins.steve || buildFallbackSteveDataUrl();
-      const head = await extractHeadFromSkin(baseSkin).catch(() => baseSkin);
-      const id =
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `acc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const created: MinecraftAccount = {
-        id,
-        username: clean,
-        type: "offline",
-        skinDataUrl: baseSkin,
-        headDataUrl: head,
-        model: "default",
-        capeId: null,
-        capeDataUrl: null,
-        createdAt: Date.now()
-      };
-      setAccountsState(prev => {
-        const next: AccountsState = { activeAccountId: created.id, accounts: [...prev.accounts, created] };
-        saveAccountsState(next);
-        void syncAccountToDisk(created, instances.map(i => i.id));
-        return next;
-      });
-      setNewAccountName("");
-      onToast?.(`Cuenta "${clean}" creada y activada`);
-    } catch (err) {
-      onToast?.(`No se pudo crear la cuenta: ${String(err)}`);
-    }
+  const runNoxenAction = async (fn: () => Promise<NoxenAuthSnapshot>, okMsg?: string) => {
+    setNoxenBusy(true);
+    try { setNoxenAuth(await fn()); if (okMsg) onToast?.(okMsg); }
+    catch (err) { onToast?.(err instanceof Error ? err.message : String(err)); }
+    finally { setNoxenBusy(false); }
   };
-
+  const openNoxenWeb = () => {
+    void invoke("open_external_url", { url: "https://noxenlauncher.pages.dev/#cuenta" }).catch(() => onToast?.("No se pudo abrir la pagina de cuenta Noxen"));
+  };
+  const handleCreateOfflineAccount = (input: CreateOfflineAccountInput) => {
+    const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `acc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const created: MinecraftAccount = { id, username: input.username, type: "offline", skinDataUrl: input.skinDataUrl, headDataUrl: input.headDataUrl, model: input.model, capeId: null, capeDataUrl: null, createdAt: Date.now() };
+    setAccountsState(prev => {
+      const next: AccountsState = { activeAccountId: created.id, accounts: [...prev.accounts, created] };
+      saveAccountsState(next);
+      void syncAccountToDisk(created, instances.map(i => i.id));
+      return next;
+    });
+    onToast?.(`Cuenta "${input.username}" creada y activada`);
+  };
   const availableCapes = DEFAULT_CAPES.filter(c => !!officialCapes[c.id]);
 
   return (
@@ -510,27 +514,41 @@ export default function SkinsPage({
         </div>
       ) : (
         <>
-          <div className="sk-acc-create-bar">
-            <UserPlus size={16} color="var(--nx-accent)" />
-            <input
-              maxLength={16}
-              ref={newAccountInputRef}
-              placeholder="Nueva cuenta offline (nombre de jugador)..."
-              value={newAccountName}
-              onChange={e => setNewAccountName(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
-              onKeyDown={e => {
-                if (e.key === "Enter") void createAccount();
-              }}
-            />
-            <button
-              type="button"
-              className="sk-add-btn"
-              onClick={() => void createAccount()}
-            >
-              <Plus size={14} /> Añadir
-            </button>
+          {(() => {
+            const np = noxenAuth.profile;
+            const signed = noxenAuth.status === "authenticated" || noxenAuth.status === "offline_saved" || Boolean(np);
+            const hasImg = Boolean(np?.avatar_url && np.avatar_url.startsWith("https://") && !noxenAvatarBroken);
+            const st = noxenAuth.status === "authenticated" ? "Sesion activa" : noxenAuth.status === "offline_saved" ? "Guardada (sin conexion)" : noxenAuth.status === "checking" ? "Verificando..." : noxenAuth.loginPending ? "Esperando navegador..." : "Sin sesion";
+            return (
+              <section className="nx-acc-noxen-card" style={{ ["--nx-auth-accent-fg" as string]: noxenAccentFg }}>
+                <div className="nx-acc-noxen-left">
+                  <div className="nx-auth-avatar-lg">{hasImg ? <img src={np?.avatar_url ?? ""} alt={np?.display_name ?? "Noxen"} referrerPolicy="no-referrer" onError={() => setNoxenAvatarBroken(true)} /> : <NoxenLogo size={24} variant="badge" />}</div>
+                  <div className="nx-auth-profile-meta">
+                    <strong>{signed && np ? np.display_name : "Cuenta Noxen"}</strong>
+                    <span>{signed && np ? `@${np.username}` : "Inicia sesion en tu navegador con regreso automatico por noxen://"}</span>
+                    <small className={`nx-auth-status ${noxenAuth.status}`}>{noxenAuth.status === "offline_saved" ? <WifiOff size={11} /> : <ShieldCheck size={11} />}{st}</small>
+                  </div>
+                </div>
+                <div className="nx-acc-noxen-actions">
+                  {!signed && !noxenAuth.loginPending && (<button type="button" className="nx-auth-btn primary nx-acc-inline-btn" disabled={noxenBusy || !noxenAuth.configured} onClick={() => void runNoxenAction(startNoxenLogin, "Abriendo navegador...")}><LogIn size={14} /><span>Iniciar sesion</span></button>)}
+                  {noxenAuth.loginPending && (<button type="button" className="nx-auth-btn nx-acc-inline-btn" disabled={noxenBusy} onClick={() => void runNoxenAction(cancelNoxenLogin)}><LoaderCircle className="mods-spinner" size={14} /><span>Cancelar</span></button>)}
+                  {signed && (<>
+                    <button type="button" className="sk-icon-square" style={{ width: 34, height: 34 }} disabled={noxenBusy} onClick={() => void runNoxenAction(refreshNoxenSession, "Perfil actualizado")} title="Actualizar perfil"><RefreshCw size={14} /></button>
+                    <button type="button" className="sk-icon-square" style={{ width: 34, height: 34 }} onClick={openNoxenWeb} title="Gestionar cuenta en la web"><ExternalLink size={14} /></button>
+                    <button type="button" className="nx-auth-btn danger nx-acc-inline-btn" disabled={noxenBusy} onClick={() => void runNoxenAction(logoutNoxenAccount, "Sesion Noxen cerrada")}><LogOut size={14} /><span>Cerrar sesion</span></button>
+                  </>)}
+                </div>
+              </section>
+            );
+          })()}
+          <div className="sk-acc-create-bar nx-acc-toolbar">
+            <div className="nx-acc-toolbar-copy"><UserPlus size={16} color="var(--nx-accent)" /><span>Cuentas offline ({accountsState.accounts.length})</span></div>
+            <div className="nx-acc-toolbar-btns">
+              <button type="button" className="nx-auth-btn nx-acc-inline-btn" onClick={() => { setAddModalTab("noxen"); setAddModalOpen(true); }}><NoxenLogo size={14} variant="badge" /><span>Noxen</span></button>
+              <button type="button" className="sk-add-btn" onClick={() => { setAddModalTab("offline"); setAddModalOpen(true); }}><Plus size={14} /> Anadir cuenta</button>
+            </div>
           </div>
-
+          <AddAccountModal open={addModalOpen} initialTab={addModalTab} existingUsernames={accountsState.accounts.map(a => a.username)} officialSkins={officialSkins} thumbs3d={thumbs3d} auth={noxenAuth} onClose={() => setAddModalOpen(false)} onCreateOffline={handleCreateOfflineAccount} onAuthAction={runNoxenAction} onOpenWebProfile={openNoxenWeb} onToast={onToast} />
           <div className="sk-acc-list">
             {accountsState.accounts.map(acc => {
               const isCurrent = acc.id === activeAccount.id;
