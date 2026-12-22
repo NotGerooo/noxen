@@ -3,6 +3,7 @@ mod utils;
 mod stores;
 mod java;
 mod instances;
+mod noxen_pack;
 mod launch;
 mod content;
 mod system;

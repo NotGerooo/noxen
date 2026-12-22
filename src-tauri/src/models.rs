@@ -267,6 +267,20 @@ pub struct ImportInspection {
     pub needs_version_confirm: bool,
 }
 
+#[derive(Serialize, Clone)]
+pub struct ImportFailedItem {
+    pub name: String,
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ImportManualItem {
+    pub name: String,
+    pub file_name: String,
+    pub url: String,
+}
+
 #[derive(Serialize)]
 pub struct ImportedInstanceResult {
     pub instance: Instance,
@@ -275,6 +289,8 @@ pub struct ImportedInstanceResult {
     pub modpack_meta: Option<serde_json::Value>,
     pub custom_icon_data_url: Option<String>,
     pub message: String,
+    pub failed_files: Vec<ImportFailedItem>,
+    pub manual_downloads: Vec<ImportManualItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

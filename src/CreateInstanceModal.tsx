@@ -38,6 +38,18 @@ export interface ImportInspection {
   needs_version_confirm: boolean;
 }
 
+export interface ImportFailedItem {
+  name: string;
+  path: string;
+  reason: string;
+}
+
+export interface ImportManualItem {
+  name: string;
+  file_name: string;
+  url: string;
+}
+
 export interface ImportedInstanceResult {
   instance: InstanceItem;
   installed_files: string[];
@@ -45,6 +57,8 @@ export interface ImportedInstanceResult {
   modpack_meta: Record<string, unknown> | null;
   custom_icon_data_url: string | null;
   message: string;
+  failed_files?: ImportFailedItem[];
+  manual_downloads?: ImportManualItem[];
 }
 
 interface CreateInstanceModalProps {

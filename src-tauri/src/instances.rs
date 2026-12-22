@@ -1325,29 +1325,8 @@ pub fn inspect_import_source(path: String) -> Result<ImportInspection, String> {
 
     if let Some((_, raw)) = find_zip_entry_suffix(&mut archive, "noxen.instance.json") {
         let meta: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-        let mut mods_count = 0usize;
-        let mut has_saves = false;
-        for i in 0..archive.len() {
-            if let Ok(e) = archive.by_index(i) {
-                let n = e.name().replace('\\', "/");
-                if n.contains("/mods/") && n.ends_with(".jar") { mods_count += 1; }
-                if n.contains("/saves/") { has_saves = true; }
-            }
-        }
-        return Ok(ImportInspection {
-            path,
-            is_dir: false,
-            format: "noxen".into(),
-            format_label: "Paquete NOXEN (.noxen)".into(),
-            suggested_name: meta["name"].as_str().unwrap_or(&fallback_name).to_string(),
-            mc_version: meta["version"].as_str().unwrap_or("1.21.4").to_string(),
-            loader: meta["loader"].as_str().unwrap_or("Vanilla").to_string(),
-            mods_count,
-            has_saves,
-            icon_preset: meta["icon_preset"].as_str().map(String::from),
-            custom_icon_data_url: meta["custom_icon_data_url"].as_str().map(String::from).or_else(|| find_zip_icon_data_url(&mut archive, None)),
-            needs_version_confirm: false,
-        });
+        let zip_icon = meta["custom_icon_data_url"].as_str().map(String::from).or_else(|| find_zip_icon_data_url(&mut archive, None));
+        return Ok(crate::noxen_pack::inspect_noxen_zip(&mut archive, &meta, path, &fallback_name, zip_icon));
     }
 
     if let Some((_, raw)) = find_zip_entry_suffix(&mut archive, "skpack.json") {
@@ -1572,6 +1551,9 @@ pub async fn import_instance_package(
     let mut modpack_meta: Option<serde_json::Value> = None;
     let mut restored_icon = custom_icon_data_url;
     let mut restored_preset = icon_preset.or(info.icon_preset);
+    let mut restored_loader_version: Option<String> = None;
+    let mut failed_files: Vec<ImportFailedItem> = Vec::new();
+    let mut manual_downloads: Vec<ImportManualItem> = Vec::new();
 
     let _ = app.emit("install-progress", format!("Importando {}...", clean_name));
 
@@ -1666,17 +1648,36 @@ pub async fn import_instance_package(
                 extract_zip_with_strip(&mut archive, &game_directory, &["overrides/", "client-overrides/"])?;
             }
             "noxen" => {
-                let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
-                let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
-                if let Some((_, raw)) = find_zip_entry_suffix(&mut archive, "noxen.instance.json") {
-                    if let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&raw) {
-                        if restored_icon.is_none() { restored_icon = meta["custom_icon_data_url"].as_str().map(String::from); }
-                        if restored_preset.is_none() { restored_preset = meta["icon_preset"].as_str().map(String::from); }
-                        if !meta["content_metadata"].is_null() { content_metadata = Some(meta["content_metadata"].clone()); }
-                        if !meta["modpack_meta"].is_null() { modpack_meta = Some(meta["modpack_meta"].clone()); }
+                let (format_ver, zip_icon, meta_opt) = {
+                    let f = fs::File::open(archive_src).map_err(|e| e.to_string())?;
+                    let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+                    let icon_found = if restored_icon.is_none() { find_zip_icon_data_url(&mut archive, None) } else { None };
+                    let meta_parsed = find_zip_entry_suffix(&mut archive, "noxen.instance.json")
+                        .and_then(|(_, raw)| serde_json::from_slice::<serde_json::Value>(&raw).ok());
+                    let ver = meta_parsed.as_ref().and_then(|m| m["format_version"].as_u64()).unwrap_or(1);
+                    if ver < 2 {
+                        if let Some(ref meta) = meta_parsed {
+                            if restored_icon.is_none() { restored_icon = meta["custom_icon_data_url"].as_str().map(String::from); }
+                            if restored_preset.is_none() { restored_preset = meta["icon_preset"].as_str().map(String::from); }
+                            if !meta["content_metadata"].is_null() { content_metadata = Some(meta["content_metadata"].clone()); }
+                            if !meta["modpack_meta"].is_null() { modpack_meta = Some(meta["modpack_meta"].clone()); }
+                        }
+                        if restored_icon.is_none() { restored_icon = icon_found.clone(); }
+                        extract_zip_with_strip(&mut archive, &game_directory, &["files/"])?;
                     }
+                    (ver, icon_found, meta_parsed)
+                };
+                if format_ver >= 2 {
+                    let meta = meta_opt.ok_or("noxen.instance.json inválido")?;
+                    if restored_icon.is_none() { restored_icon = zip_icon; }
+                    if restored_preset.is_none() { restored_preset = meta["icon_preset"].as_str().map(String::from); }
+                    if restored_loader_version.is_none() { restored_loader_version = meta["loader_version"].as_str().map(String::from); }
+                    let v2_res = crate::noxen_pack::import_noxen_v2(archive_src, &game_directory, &meta, &api_key, &app).await?;
+                    if v2_res.content_metadata.is_some() { content_metadata = v2_res.content_metadata; }
+                    if v2_res.modpack_meta.is_some() { modpack_meta = v2_res.modpack_meta; }
+                    failed_files = v2_res.failed_files;
+                    manual_downloads = v2_res.manual_downloads;
                 }
-                extract_zip_with_strip(&mut archive, &game_directory, &["files/"])?;
             }
             "mrpack" => {
                 let download_queue: Vec<(String, PathBuf, Option<String>)> = {
@@ -1823,6 +1824,7 @@ pub async fn import_instance_package(
         "name": new_instance.name,
         "version": new_instance.version,
         "loader": new_instance.loader,
+        "loader_version": restored_loader_version,
         "icon_preset": new_instance.icon_preset,
         "custom_icon_data_url": restored_icon
     });
@@ -1843,13 +1845,24 @@ pub async fn import_instance_package(
     let new_instance = rename_instance_directory(new_instance.id.clone(), new_instance.name.clone(), app.clone()).unwrap_or(new_instance);
 
     let _ = app.emit("install-progress", "Instancia importada");
+    let mut msg = format!("Instancia \"{}\" ({} {}) importada correctamente.", clean_name, final_loader, final_version);
+    if !failed_files.is_empty() || !manual_downloads.is_empty() {
+        msg = format!(
+            "Instancia \"{}\" importada ({} fallidos, {} manuales).",
+            clean_name,
+            failed_files.len(),
+            manual_downloads.len()
+        );
+    }
     Ok(ImportedInstanceResult {
         instance: new_instance,
         installed_files,
         content_metadata,
         modpack_meta,
         custom_icon_data_url: restored_icon,
-        message: format!("Instancia \"{}\" ({} {}) importada correctamente.", clean_name, final_loader, final_version),
+        message: msg,
+        failed_files,
+        manual_downloads,
     })
 }
 
@@ -1897,6 +1910,8 @@ pub async fn export_instance_noxen(
     custom_icon_data_url: Option<String>,
     content_metadata: Option<serde_json::Value>,
     modpack_meta: Option<serde_json::Value>,
+    full_mode: Option<bool>,
+    api_key: Option<String>,
     app: AppHandle,
 ) -> Result<String, String> {
     let instances = load_instances(app.clone())?;
@@ -1906,45 +1921,22 @@ pub async fn export_instance_noxen(
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     let game_dir = instance_game_directory(&minecraft, &instance_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        use std::io::Write;
-        let out_file = fs::File::create(&output_path).map_err(|e| format!("No se pudo crear el archivo .noxen: {e}"))?;
-        let mut writer = zip::ZipWriter::new(out_file);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-
-        let manifest = serde_json::json!({
-            "format": "noxen-instance",
-            "format_version": 1,
-            "name": final_name,
-            "version": inst.version,
-            "loader": inst.loader,
-            "icon_preset": final_preset,
-            "java_path": inst.java_path,
-            "custom_icon_data_url": custom_icon_data_url,
-            "content_metadata": content_metadata,
-            "modpack_meta": modpack_meta,
-            "exported_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-        });
-        let meta_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-        writer.start_file("noxen.instance.json", opts).map_err(|e| e.to_string())?;
-        writer.write_all(&meta_bytes).map_err(|e| e.to_string())?;
-
-        if let Some(ref icon_url) = custom_icon_data_url {
-            if let Ok(icon_bytes) = decode_base64_data(icon_url) {
-                writer.start_file("icon.png", opts).map_err(|e| e.to_string())?;
-                writer.write_all(&icon_bytes).map_err(|e| e.to_string())?;
-            }
-        }
-
-        if game_dir.exists() {
-            write_dir_to_zip(&mut writer, &game_dir, "files", true, include_saves, include_screenshots)?;
-        }
-        writer.finish().map_err(|e| e.to_string())?;
-        Ok(format!("Instancia \"{}\" exportada en {}", final_name, output_path))
-    })
+    crate::noxen_pack::export_instance_noxen_v2(
+        inst,
+        game_dir,
+        output_path,
+        final_name,
+        final_preset,
+        include_saves,
+        include_screenshots,
+        custom_icon_data_url,
+        content_metadata,
+        modpack_meta,
+        full_mode.unwrap_or(false),
+        api_key,
+        app,
+    )
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -283,7 +283,9 @@ export default function InstancesPage({
   const [exportName, setExportName] = useState("");
   const [exportIncludeSaves, setExportIncludeSaves] = useState(true);
   const [exportIncludeShots, setExportIncludeShots] = useState(false);
+  const [exportFullMode, setExportFullMode] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importReport, setImportReport] = useState<ImportedInstanceResult | null>(null);
   const [confirmDeleteInst, setConfirmDeleteInst] = useState<InstanceItem | null>(null);
 
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(
@@ -1703,7 +1705,34 @@ export default function InstancesPage({
     setActiveInstanceId(inst.id);
     setInstanceTab(tabPrefs.favorite);
     setBrowsingStore(false);
-    if (launchAfter) onPlayInstance?.(inst);
+    const hasIssues = Boolean((res.failed_files && res.failed_files.length > 0) || (res.manual_downloads && res.manual_downloads.length > 0));
+    if (hasIssues) setImportReport(res);
+    if (launchAfter && !hasIssues) onPlayInstance?.(inst);
+  };
+
+  const resizeIcon128 = async (dataUrl: string | null): Promise<string | null> => {
+    if (!dataUrl) return null;
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = document.createElement("img");
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("img"));
+        el.src = dataUrl;
+      });
+      const maxDim = Math.max(img.width, img.height, 1);
+      const scale = maxDim > 128 ? 128 / maxDim : 1;
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return dataUrl;
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL("image/png");
+    } catch {
+      return dataUrl;
+    }
   };
 
   const runExportNoxen = async () => {
@@ -1717,6 +1746,7 @@ export default function InstancesPage({
         setExporting(false);
         return;
       }
+      const scaledIcon = await resizeIcon128(customIcons[exportModalInst.id] ?? null);
       const msg = await invoke<string>("export_instance_noxen", {
         instanceId: exportModalInst.id,
         outputPath: outPath,
@@ -1724,11 +1754,14 @@ export default function InstancesPage({
         iconPreset: exportModalInst.icon_preset ?? null,
         includeSaves: exportIncludeSaves,
         includeScreenshots: exportIncludeShots,
-        customIconDataUrl: customIcons[exportModalInst.id] ?? null,
+        customIconDataUrl: scaledIcon,
         contentMetadata: installedByInstance[exportModalInst.id] ?? [],
-        modpackMeta: modpackMetaMap[exportModalInst.id] ?? null
+        modpackMeta: modpackMetaMap[exportModalInst.id] ?? null,
+        fullMode: exportFullMode,
+        apiKey: loadUiSettings().curseforgeApiKey || null
       });
       setExportModalInst(null);
+      setExportFullMode(false);
       onToast?.(msg);
     } catch (err) {
       onToast?.(`Error al exportar: ${String(err)}`);
@@ -3738,6 +3771,56 @@ export default function InstancesPage({
       />
       </ModalPortal>
 
+      {importReport && (<ModalPortal>
+        <div className="sk-modal-backdrop" onClick={() => setImportReport(null)}>
+          <div className="sk-new-inst-modal sk-new-inst-min" style={{ background: "#09090c", border: "1px solid #1f1f26", maxWidth: 560 }} onClick={e => e.stopPropagation()}>
+            <div className="sk-new-inst-head">
+              <h2>Resumen de importación (.noxen)</h2>
+              <button type="button" className="sk-modal-close" onClick={() => setImportReport(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            {(importReport.manual_downloads?.length ?? 0) > 0 && (
+              <div className="sk-group-card" style={{ background: "#101014", marginBottom: 12, padding: 12 }}>
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: "#ef4444" }}>
+                  Descarga manual requerida ({importReport.manual_downloads?.length})
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                  {importReport.manual_downloads?.map((m, i) => (
+                    <div key={`${m.file_name}-${i}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12, padding: "6px 8px", background: "#09090c", borderRadius: 6 }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.name} ({m.file_name})</span>
+                      <a href={m.url} target="_blank" rel="noreferrer" style={{ color: "#ef4444", fontWeight: 600, textDecoration: "none", flexShrink: 0 }}>
+                        Descargar
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(importReport.failed_files?.length ?? 0) > 0 && (
+              <div className="sk-group-card" style={{ background: "#101014", marginBottom: 12, padding: 12 }}>
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: "#ef4444" }}>
+                  Mods fallidos tras reintentos ({importReport.failed_files?.length})
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                  {importReport.failed_files?.map((f, i) => (
+                    <div key={`${f.path}-${i}`} style={{ fontSize: 12, padding: "6px 8px", background: "#09090c", borderRadius: 6 }}>
+                      <div style={{ fontWeight: 600 }}>{f.name}</div>
+                      <div style={{ color: "var(--nx-text-dim)", fontSize: 11 }}>{f.path} — {f.reason}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="sk-new-inst-foot">
+              <span style={{ fontSize: 11.5, color: "var(--nx-text-dim)" }}>Instancia creada correctamente</span>
+              <button type="button" className="sk-save-btn" style={{ height: 34, background: "#ef4444" }} onClick={() => setImportReport(null)}>
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      </ModalPortal>)}
       {exportModalInst && (<ModalPortal>
         <div className="sk-modal-backdrop" onClick={() => !exporting && setExportModalInst(null)}>
           <div className="sk-new-inst-modal sk-new-inst-min" onClick={e => e.stopPropagation()}>
@@ -3793,6 +3876,19 @@ export default function InstancesPage({
                 <button type="button" className={`sk-switch ${exportIncludeShots ? "on" : ""}`} onClick={() => setExportIncludeShots(v => !v)}>
                   <span className="sk-switch-thumb" />
                 </button>
+              </div>
+              <div className="sk-setting-row">
+                <div className="sk-setting-copy">
+                  <strong>Modo completo (incluye los mods)</strong>
+                  <span>Empaqueta todos los .jar y packs dentro del archivo .noxen</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={exportFullMode}
+                  disabled={exporting}
+                  onChange={e => setExportFullMode(e.target.checked)}
+                  style={{ width: 17, height: 17, accentColor: "#ef4444", cursor: "pointer" }}
+                />
               </div>
             </div>
             <div className="sk-new-inst-foot">
@@ -3924,6 +4020,19 @@ export default function InstancesPage({
                 <button type="button" className={`sk-switch ${exportIncludeShots ? "on" : ""}`} onClick={() => setExportIncludeShots(v => !v)}>
                   <span className="sk-switch-thumb" />
                 </button>
+              </div>
+              <div className="sk-setting-row">
+                <div className="sk-setting-copy">
+                  <strong>Modo completo (incluye los mods)</strong>
+                  <span>Empaqueta todos los .jar y packs dentro del archivo .noxen</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={exportFullMode}
+                  disabled={exporting}
+                  onChange={e => setExportFullMode(e.target.checked)}
+                  style={{ width: 17, height: 17, accentColor: "#ef4444", cursor: "pointer" }}
+                />
               </div>
             </div>
             <div className="sk-new-inst-foot">
