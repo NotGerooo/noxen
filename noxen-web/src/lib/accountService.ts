@@ -2,6 +2,7 @@ import type { User } from "@supabase/supabase-js";
 import { requireSupabase } from "./supabase";
 
 export const AVATAR_BUCKET = "avatars";
+export const SKIN_BUCKET = "skins";
 export const MAX_AVATAR_BYTES = 512 * 1024;
 export const AUTH_RETURN_KEY = "noxen-auth-return";
 const USERNAME_RE = /^[a-zA-Z0-9._-]+$/;
@@ -16,6 +17,12 @@ export interface Profile {
   created_at: string;
   updated_at: string;
   role: "user" | "admin";
+  mc_username?: string | null;
+  mc_uuid?: string | null;
+  mc_skin_url?: string | null;
+  mc_skin_path?: string | null;
+  mc_skin_variant?: "classic" | "slim" | null;
+  mc_skin_updated_at?: string | null;
 }
 
 export interface ProfileUpdateInput {
@@ -68,6 +75,19 @@ export function validateAvatarFile(file: File): string | null {
   if (file.size <= 0 || file.size > MAX_AVATAR_BYTES) {
     return "La imagen debe pesar como maximo 512 KB.";
   }
+  return null;
+}
+export async function validateMcSkinFile(file: File): Promise<string | null> {
+  if (file.type !== "image/png" && !file.name.toLowerCase().endsWith(".png")) return "Formato no valido. Usa una skin PNG.";
+  if (file.size < 24 || file.size > MAX_AVATAR_BYTES) return "La skin debe pesar como maximo 512 KB.";
+  const buf = new Uint8Array(await file.slice(0, 24).arrayBuffer());
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (buf.length < 24 || sig.some((b, i) => buf[i] !== b) || buf[12] !== 0x49 || buf[13] !== 0x48 || buf[14] !== 0x44 || buf[15] !== 0x52) {
+    return "El archivo no es un PNG valido.";
+  }
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const w = view.getUint32(16, false); const h = view.getUint32(20, false);
+  if (w !== 64 || (h !== 64 && h !== 32)) return `Dimensiones no validas (${w}x${h}). Usa 64x64 o 64x32.`;
   return null;
 }
 
@@ -210,6 +230,34 @@ export async function updateMyProfile(userId: string, input: ProfileUpdateInput)
   return data as Profile;
 }
 
+export async function uploadMyMcSkin(userId: string, file: File, variant: "classic" | "slim", previousPath: string | null): Promise<Profile> {
+  const sErr = await validateMcSkinFile(file);
+  if (sErr) throw new Error(sErr);
+  const client = requireSupabase();
+  const nextPath = `${userId}/skin.png`;
+  const { error: upErr } = await client.storage.from(SKIN_BUCKET).upload(nextPath, file, { upsert: true, contentType: "image/png", cacheControl: "60" });
+  if (upErr) throw upErr;
+  if (previousPath && previousPath !== nextPath && previousPath.startsWith(`${userId}/`)) { await client.storage.from(SKIN_BUCKET).remove([previousPath]); }
+  const { data: pub } = client.storage.from(SKIN_BUCKET).getPublicUrl(nextPath);
+  const skinUrl = `${pub.publicUrl}?v=${Date.now()}`;
+  const { data, error } = await client.from("profiles").update({ mc_skin_url: skinUrl, mc_skin_path: nextPath, mc_skin_variant: variant, mc_skin_updated_at: new Date().toISOString() }).eq("id", userId).select("*").single();
+  if (error) throw error;
+  return data as Profile;
+}
+export async function updateMyMcSkinVariant(userId: string, variant: "classic" | "slim"): Promise<Profile> {
+  const client = requireSupabase();
+  const { data, error } = await client.from("profiles").update({ mc_skin_variant: variant, mc_skin_updated_at: new Date().toISOString() }).eq("id", userId).select("*").single();
+  if (error) throw error;
+  return data as Profile;
+}
+export async function removeMyMcSkin(userId: string, currentPath: string | null): Promise<Profile> {
+  const client = requireSupabase();
+  const path = currentPath && currentPath.startsWith(`${userId}/`) ? currentPath : `${userId}/skin.png`;
+  await client.storage.from(SKIN_BUCKET).remove([path]);
+  const { data, error } = await client.from("profiles").update({ mc_skin_url: null, mc_skin_path: null, mc_skin_variant: null, mc_skin_updated_at: null }).eq("id", userId).select("*").single();
+  if (error) throw error;
+  return data as Profile;
+}
 export async function uploadMyAvatar(userId: string, file: File, previousPath: string | null): Promise<Profile> {
   const fErr = validateAvatarFile(file);
   if (fErr) throw new Error(fErr);

@@ -4,7 +4,8 @@ import { buildFallbackSteveDataUrl } from "./defaultSkins";
 export interface MinecraftAccount {
   id: string;
   username: string;
-  type: "offline";
+  type: "offline" | "microsoft";
+  uuid?: string | null;
   skinDataUrl: string;
   headDataUrl: string;
   model: "default" | "slim";
@@ -151,6 +152,7 @@ export async function syncAccountToDisk(
   account: MinecraftAccount,
   instanceIds: string[]
 ): Promise<void> {
+  if (account.type === "microsoft") return;
   try {
     await invoke("save_offline_skin_files", {
       username: account.username,
@@ -162,4 +164,39 @@ export async function syncAccountToDisk(
   } catch (err) {
     console.error("Error sincronizando skin offline:", err);
   }
+}
+export async function upsertMicrosoftAccount(profile: { uuid: string; rawUuid: string; username: string; skinUrl: string | null; skinVariant: "classic" | "slim" }, activate = false): Promise<AccountsState> {
+  await hydrateAccountsFromDisk().catch(() => {});
+  const state = loadAccountsState();
+  const id = `ms-${profile.rawUuid}`;
+  const existing = state.accounts.find(a => a.type === "microsoft" && (a.id === id || a.uuid === profile.uuid));
+  let skinDataUrl = existing?.skinDataUrl || buildFallbackSteveDataUrl();
+  if (profile.skinUrl) {
+    try { skinDataUrl = await invoke<string>("fetch_texture_data_url", { url: profile.skinUrl }); } catch {}
+  }
+  const headDataUrl = await extractHeadFromSkin(skinDataUrl).catch(() => skinDataUrl);
+  const nextAcc: MinecraftAccount = {
+    id, username: profile.username, type: "microsoft", uuid: profile.uuid,
+    skinDataUrl, headDataUrl, model: profile.skinVariant === "slim" ? "slim" : "default",
+    capeId: existing?.capeId ?? null, capeDataUrl: existing?.capeDataUrl ?? null,
+    createdAt: existing?.createdAt ?? Date.now()
+  };
+  const others = state.accounts.filter(a => a.type !== "microsoft");
+  const nextAccounts = [nextAcc, ...others];
+  const nextActive = activate ? nextAcc.id : (nextAccounts.some(a => a.id === state.activeAccountId) ? state.activeAccountId : nextAcc.id);
+  const next: AccountsState = { activeAccountId: nextActive, accounts: nextAccounts };
+  saveAccountsState(next);
+  return next;
+}
+export function removeMicrosoftAccounts(): AccountsState {
+  const state = loadAccountsState();
+  const rest = state.accounts.filter(a => a.type !== "microsoft");
+  if (rest.length === 0) {
+    const fallbackSkin = buildFallbackSteveDataUrl();
+    rest.push({ id: "default-account", username: "Player", type: "offline", uuid: null, skinDataUrl: fallbackSkin, headDataUrl: fallbackSkin, model: "default", capeId: null, capeDataUrl: null, createdAt: Date.now() });
+  }
+  const nextActive = rest.some(a => a.id === state.activeAccountId) ? state.activeAccountId : rest[0].id;
+  const next: AccountsState = { activeAccountId: nextActive, accounts: rest };
+  saveAccountsState(next);
+  return next;
 }

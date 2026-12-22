@@ -637,9 +637,18 @@ pub async fn launch_instance(
     loader: String,
     username: String,
     instance_id: String,
+    account_type: Option<String>,
+    account_uuid: Option<String>,
     app: AppHandle,
 ) -> Result<String, String> {
-    let username = username.trim().to_string();
+    let is_microsoft = account_type.as_deref() == Some("microsoft");
+    let (username, auth_uuid, auth_token, auth_user_type) = if is_microsoft {
+        let sess = crate::ms_auth::ensure_launch_session(&app, account_uuid.as_deref()).await?;
+        (sess.username, sess.uuid.replace('-', ""), sess.access_token, "msa".to_string())
+    } else {
+        let clean = username.trim().to_string();
+        (clean.clone(), offline_uuid(&clean), "0".to_string(), "legacy".to_string())
+    };
 
     if username.is_empty()
         || username.len() > 16
@@ -855,12 +864,12 @@ pub async fn launch_instance(
         ("${game_directory}".into(), game_directory.to_string_lossy().to_string()),
         ("${assets_root}".into(), assets_dir.to_string_lossy().to_string()),
         ("${assets_index_name}".into(), asset_index.to_string()),
-        ("${auth_uuid}".into(), offline_uuid(&username)),
-        ("${auth_access_token}".into(), "0".into()),
+        ("${auth_uuid}".into(), auth_uuid.clone()),
+        ("${auth_access_token}".into(), auth_token.clone()),
         ("${clientid}".into(), "".into()),
         ("${auth_xuid}".into(), "".into()),
         ("${version_type}".into(), "release".into()),
-        ("${user_type}".into(), "legacy".into()),
+        ("${user_type}".into(), auth_user_type.clone()),
         ("${natives_directory}".into(), natives_dir.to_string_lossy().to_string()),
         ("${library_directory}".into(), minecraft.join("libraries").to_string_lossy().to_string()),
         ("${classpath_separator}".into(), ";".into()),
@@ -886,6 +895,7 @@ pub async fn launch_instance(
     }
     let mut jvm_args: Vec<String> = jvm_args.into_iter().map(replace).collect();
 
+    if !is_microsoft {
     let _ = ensure_csl_config(&game_directory);
     let mut use_agent = loader.eq_ignore_ascii_case("vanilla");
     if !use_agent {
@@ -904,6 +914,7 @@ pub async fn launch_instance(
             jvm_args.push(format!("-Dnoxen.asmJar={}", asm_jar.to_string_lossy()));
             jvm_args.push(format!("-Dnoxen.skinDir={}", local_skin_dir.to_string_lossy()));
         }
+    }
     }
 
     let mut game_args: Vec<String> = game_args.into_iter().map(replace).collect();

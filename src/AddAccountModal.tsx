@@ -6,6 +6,8 @@ import NoxenLogo from "./NoxenLogo";
 import { extractHeadFromSkin } from "./accountsStore";
 import { DEFAULT_SKINS, buildFallbackSteveDataUrl } from "./defaultSkins";
 import { type NoxenAuthSnapshot, cancelNoxenLogin, logoutNoxenAccount, refreshNoxenSession, startNoxenLogin } from "./noxenAuth";
+import { type MsAuthSnapshot, cancelMsLogin, logoutMsAccount, refreshMsSession, startMsLogin } from "./msAuth";
+const MS_ICON = <svg width="14" height="14" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022" /><rect x="11" y="1" width="9" height="9" fill="#7fba00" /><rect x="1" y="11" width="9" height="9" fill="#00a4ef" /><rect x="11" y="11" width="9" height="9" fill="#ffb900" /></svg>;
 
 export interface CreateOfflineAccountInput {
   username: string;
@@ -16,14 +18,16 @@ export interface CreateOfflineAccountInput {
 
 interface AddAccountModalProps {
   open: boolean;
-  initialTab?: "offline" | "noxen";
+  initialTab?: "offline" | "noxen" | "microsoft";
   existingUsernames: string[];
   officialSkins: Record<string, string>;
   thumbs3d: Record<string, string>;
   auth: NoxenAuthSnapshot;
+  msAuth: MsAuthSnapshot;
   onClose: () => void;
   onCreateOffline: (input: CreateOfflineAccountInput) => Promise<void> | void;
   onAuthAction: (fn: () => Promise<NoxenAuthSnapshot>, okMsg?: string) => Promise<void>;
+  onMsAction: (fn: () => Promise<MsAuthSnapshot>, okMsg?: string) => Promise<void>;
   onOpenWebProfile: () => void;
   onToast?: (msg: string) => void;
 }
@@ -44,10 +48,10 @@ function isSafeAvatar(url: string | null | undefined): url is string {
 }
 
 export default function AddAccountModal({
-  open, initialTab = "offline", existingUsernames, officialSkins, thumbs3d, auth,
-  onClose, onCreateOffline, onAuthAction, onOpenWebProfile, onToast,
+  open, initialTab = "offline", existingUsernames, officialSkins, thumbs3d, auth, msAuth,
+  onClose, onCreateOffline, onAuthAction, onMsAction, onOpenWebProfile, onToast,
 }: AddAccountModalProps) {
-  const [tab, setTab] = useState<"offline" | "noxen">(initialTab);
+  const [tab, setTab] = useState<"offline" | "noxen" | "microsoft">(initialTab);
   const [username, setUsername] = useState("");
   const [model, setModel] = useState<"default" | "slim">("default");
   const [skinUrl, setSkinUrl] = useState("");
@@ -151,8 +155,9 @@ export default function AddAccountModal({
             <div className="nx-auth-brand"><NoxenLogo size={18} variant="badge" /><span>Añadir cuenta</span></div>
             <button type="button" className="nx-auth-icon-btn" onClick={onClose} aria-label="Cerrar"><X size={15} /></button>
           </div>
-          <div className="sk-segmented nx-acc-modal-tabs">
+          <div className="sk-segmented nx-acc-modal-tabs three">
             <button type="button" className={tab === "offline" ? "active" : ""} onClick={() => setTab("offline")}><UserPlus size={14} /><span>Offline</span></button>
+            <button type="button" className={tab === "microsoft" ? "active" : ""} onClick={() => setTab("microsoft")}>{MS_ICON}<span>Microsoft</span></button>
             <button type="button" className={tab === "noxen" ? "active" : ""} onClick={() => setTab("noxen")}><NoxenLogo size={14} variant="badge" /><span>Noxen</span></button>
           </div>
           {tab === "offline" ? (
@@ -204,6 +209,40 @@ export default function AddAccountModal({
                 </button>
               </div>
             </div>
+          ) : tab === "microsoft" ? (
+            <div className="nx-acc-modal-body">
+              {msAuth.status === "authenticated" && msAuth.ownsGame && msAuth.profile ? (
+                <div className="nx-auth-profile-card">
+                  <div className="nx-auth-avatar-lg">{MS_ICON}</div>
+                  <div className="nx-auth-profile-meta">
+                    <strong>{msAuth.profile.username}</strong>
+                    <span>UUID: {msAuth.profile.uuid.slice(0, 8)}...{msAuth.profile.uuid.slice(-4)}</span>
+                    <small className="nx-auth-status authenticated"><ShieldCheck size={11} />Minecraft Java verificado</small>
+                  </div>
+                </div>
+              ) : (
+                <p className="nx-auth-desc">Inicia sesion con tu cuenta Microsoft en el navegador (PKCE + Xbox Live). Los tokens se guardan solo en este PC.</p>
+              )}
+              {!msAuth.configured && <div className="nx-auth-note">Falta configurar <code>NOXEN_MS_CLIENT_ID</code> con tu Application ID de Azure aprobado en aka.ms/mce-reviewappid.</div>}
+              {msAuth.error && <div className="nx-auth-note warn">{msAuth.error}</div>}
+              {msAuth.errorCode === "app_not_approved" && (
+                <button type="button" className="nx-auth-btn" onClick={() => void invoke("open_external_url", { url: "https://aka.ms/mce-reviewappid" }).catch(() => {})}><ExternalLink size={14} /><span>Abrir formulario aka.ms/mce-reviewappid</span></button>
+              )}
+              <div className="nx-auth-actions">
+                {msAuth.status !== "authenticated" && !msAuth.loginPending && (
+                  <button type="button" className="nx-auth-btn primary" disabled={!msAuth.configured} onClick={() => void onMsAction(startMsLogin, "Abriendo navegador para iniciar sesion con Microsoft...")}>{MS_ICON}<span>Iniciar sesion con Microsoft</span></button>
+                )}
+                {msAuth.loginPending && (
+                  <button type="button" className="nx-auth-btn" onClick={() => void onMsAction(cancelMsLogin)}><Loader2 size={14} className="nx-auth-spin" /><span>Esperando Microsoft... (Cancelar)</span></button>
+                )}
+                {msAuth.status === "authenticated" && (
+                  <>
+                    <button type="button" className="nx-auth-btn" onClick={() => void onMsAction(refreshMsSession, "Perfil Microsoft actualizado")}><RefreshCw size={14} /><span>Actualizar perfil</span></button>
+                    <button type="button" className="nx-auth-btn danger" onClick={() => void onMsAction(logoutMsAccount, "Sesion Microsoft cerrada en este PC")}><LogOut size={14} /><span>Cerrar sesion en este PC</span></button>
+                  </>
+                )}
+              </div>
+            </div>
           ) : (
             <div className="nx-acc-modal-body">
               {isSigned && p ? (
@@ -234,7 +273,7 @@ export default function AddAccountModal({
                   </>
                 )}
               </div>
-              <p className="nx-auth-desc" style={{ fontSize: 11 }}>Próximamente: inicio de sesion con Microsoft y sincronizacion automatica de skin y nombre.</p>
+              <p className="nx-auth-desc" style={{ fontSize: 11 }}>Tu perfil Noxen guarda solo nombre y UUID informativos cuando vinculas Microsoft.</p>
             </div>
           )}
         </div>

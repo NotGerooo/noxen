@@ -40,7 +40,9 @@ import ModsPage from "./ModsPage";
 import SettingsModal from "./SettingsModal";
 import UpdateModal, { AppUpdateInfo } from "./UpdateModal";
 import SkinsPage from "./SkinsPage";
-import { extractHeadFromSkin, getActiveAccount, hydrateAccountsFromDisk, isAccountsHydrated, loadAccountsState, saveAccountsState } from "./accountsStore";
+import { extractHeadFromSkin, getActiveAccount, hydrateAccountsFromDisk, isAccountsHydrated, loadAccountsState, removeMicrosoftAccounts, saveAccountsState, upsertMicrosoftAccount } from "./accountsStore";
+import { getMsAuthState, subscribeMsAuth, type MsAuthSnapshot } from "./msAuth";
+import { getNoxenAuthState, subscribeNoxenAuth, type NoxenAuthSnapshot } from "./noxenAuth";
 import { getPresetMeta, hydrateCustomIconsFromDisk, loadCustomIcons, saveInstanceCustomIcon } from "./instanceIcons";
 import { hydrateModpackMetaFromDisk } from "./modpackMetaStore";
 import { applyAppearanceToDom, loadUiSettings, saveUiSettings } from "./settingsStore";
@@ -176,6 +178,39 @@ function App() {
   const activeAccount = getActiveAccount(accountsState);
   const [skinsInitialTab, setSkinsInitialTab] = useState<"skins" | "accounts">("skins");
   const username = activeAccount.username;
+  const msPrevPendingRef = useRef(false);
+  const msBootSyncedRef = useRef<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let latestMs: MsAuthSnapshot | null = null;
+    let latestNx: NoxenAuthSnapshot | null = null;
+    let u1: (() => void) | null = null;
+    let u2: (() => void) | null = null;
+    const syncMs = async (ms: MsAuthSnapshot, nx: NoxenAuthSnapshot | null) => {
+      if (!alive) return;
+      if (ms.status === "authenticated" && ms.ownsGame && ms.profile) {
+        const justLogged = msPrevPendingRef.current && !ms.loginPending;
+        const linkedMatch = Boolean(nx?.profile?.mc_uuid && nx.profile.mc_uuid.replace(/-/g, "").toLowerCase() === ms.profile.rawUuid.toLowerCase());
+        const bootAuto = linkedMatch && msBootSyncedRef.current !== ms.profile.rawUuid;
+        if (bootAuto) msBootSyncedRef.current = ms.profile.rawUuid;
+        const activate = justLogged || bootAuto;
+        await upsertMicrosoftAccount(ms.profile, activate);
+        if (alive) setAccountsState(loadAccountsState());
+      } else if (ms.status === "signed_out" && !ms.hasSavedSession) {
+        msBootSyncedRef.current = null;
+        removeMicrosoftAccounts();
+        if (alive) setAccountsState(loadAccountsState());
+      }
+      msPrevPendingRef.current = ms.loginPending;
+    };
+    void Promise.all([getMsAuthState().catch(() => null), getNoxenAuthState().catch(() => null)]).then(([ms, nx]) => {
+      latestMs = ms; latestNx = nx;
+      if (ms) void syncMs(ms, nx);
+    });
+    void subscribeMsAuth(s => { latestMs = s; void syncMs(s, latestNx); }).then(fn => { if (alive) u1 = fn; else fn(); }).catch(() => {});
+    void subscribeNoxenAuth(s => { latestNx = s; if (latestMs) void syncMs(latestMs, s); }).then(fn => { if (alive) u2 = fn; else fn(); }).catch(() => {});
+    return () => { alive = false; u1?.(); u2?.(); };
+  }, []);
   const [instances, setInstances] = useState<InstanceSummary[]>([]);
   const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
   const [launchingId, setLaunchingId] = useState<string | null>(null);
@@ -687,7 +722,9 @@ function App() {
         version: inst.version,
         loader: inst.loader,
         instanceId: inst.id,
-        username
+        username,
+        accountType: activeAccount.type,
+        accountUuid: activeAccount.uuid ?? null
       });
       setLaunchStatus(prev =>
         prev && prev.instanceId === inst.id && prev.phase === "running"

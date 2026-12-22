@@ -23,7 +23,8 @@ import {
   Upload,
   UserPlus,
   Users,
-  WifiOff
+  WifiOff,
+  X
 } from "lucide-react";
 import {
   AccountsState,
@@ -42,9 +43,31 @@ import {
   loadOfficialDefaultTextures,
   renderOfficial3DThumbnails
 } from "./defaultSkins";
+import { removeMicrosoftAccounts, upsertMicrosoftAccount } from "./accountsStore";
 import NoxenLogo from "./NoxenLogo";
+import ModalPortal from "./ModalPortal";
 import AddAccountModal, { type CreateOfflineAccountInput } from "./AddAccountModal";
-import { INITIAL_NOXEN_AUTH, type NoxenAuthSnapshot, cancelNoxenLogin, getNoxenAuthState, logoutNoxenAccount, refreshNoxenSession, startNoxenLogin, subscribeNoxenAuth } from "./noxenAuth";
+import { INITIAL_NOXEN_AUTH, type NoxenAuthSnapshot, cancelNoxenLogin, getNoxenAuthState, linkCurrentMicrosoftToNoxen, logoutNoxenAccount, refreshNoxenSession, startNoxenLogin, subscribeNoxenAuth, unlinkNoxenMicrosoft } from "./noxenAuth";
+import { INITIAL_MS_AUTH, type MsAuthSnapshot, applyWebSkinToMs, cancelMsLogin, getMsAuthState, refreshMsSession, startMsLogin, subscribeMsAuth } from "./msAuth";
+function renderSkinFrontPreview(dataUrl: string, variant: "classic" | "slim"): Promise<string> {
+  return new Promise(resolve => {
+    const img = new window.Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = 16; c.height = 32;
+      const ctx = c.getContext("2d"); if (!ctx) { resolve(dataUrl); return; }
+      ctx.imageSmoothingEnabled = false;
+      const arm = variant === "slim" ? 3 : 4; const old = img.height < 64;
+      ctx.drawImage(img, 8, 8, 8, 8, 4, 0, 8, 8); ctx.drawImage(img, 40, 8, 8, 8, 4, 0, 8, 8);
+      ctx.drawImage(img, 20, 20, 8, 12, 4, 8, 8, 12);
+      ctx.drawImage(img, 44, 20, arm, 12, 4 - arm, 8, arm, 12);
+      ctx.drawImage(img, old ? 44 : 36, old ? 20 : 52, arm, 12, 12, 8, arm, 12);
+      ctx.drawImage(img, 4, 20, 4, 12, 4, 20, 4, 12);
+      ctx.drawImage(img, old ? 4 : 20, old ? 20 : 52, 4, 12, 8, 20, 4, 12);
+      resolve(c.toDataURL("image/png"));
+    };
+    img.onerror = () => resolve(dataUrl); img.src = dataUrl;
+  });
+}
 
 interface InstanceSummary {
   id: string;
@@ -92,10 +115,15 @@ export default function SkinsPage({
   const [importing, setImporting] = useState(false);
 
   const [noxenAuth, setNoxenAuth] = useState<NoxenAuthSnapshot>(INITIAL_NOXEN_AUTH);
+  const [msAuth, setMsAuth] = useState<MsAuthSnapshot>(INITIAL_MS_AUTH);
   const [noxenBusy, setNoxenBusy] = useState(false);
   const [noxenAvatarBroken, setNoxenAvatarBroken] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [addModalTab, setAddModalTab] = useState<"offline" | "noxen">("offline");
+  const [addModalTab, setAddModalTab] = useState<"offline" | "noxen" | "microsoft">("offline");
+  const [webSkinPreview, setWebSkinPreview] = useState<string | null>(null);
+  const [confirmWebSkinOpen, setConfirmWebSkinOpen] = useState(false);
+  const [applyingWebSkin, setApplyingWebSkin] = useState(false);
+  const [webSkinError, setWebSkinError] = useState<string | null>(null);
   const [noxenAccentFg, setNoxenAccentFg] = useState("#ffffff");
   useEffect(() => {
     let alive = true; let unsub: (() => void) | null = null;
@@ -106,11 +134,28 @@ export default function SkinsPage({
       setNoxenAccentFg(0.2126 * r + 0.7152 * g + 0.0722 * b > 0.28 ? "#11131a" : "#ffffff");
     };
     calcFg();
+    let unsubMs: (() => void) | null = null;
     void getNoxenAuthState().then(s => { if (alive) setNoxenAuth(s); }).catch(() => {});
+    void getMsAuthState().then(s => { if (alive) setMsAuth(s); }).catch(() => {});
     void subscribeNoxenAuth(s => { if (alive) { setNoxenAuth(s); setNoxenAvatarBroken(false); } }).then(fn => { if (alive) unsub = fn; else fn(); }).catch(() => {});
+    void subscribeMsAuth(s => { if (alive) setMsAuth(s); }).then(fn => { if (alive) unsubMs = fn; else fn(); }).catch(() => {});
     window.addEventListener("noxen-settings-updated", calcFg);
-    return () => { alive = false; if (unsub) unsub(); window.removeEventListener("noxen-settings-updated", calcFg); };
+    return () => { alive = false; if (unsub) unsub(); if (unsubMs) unsubMs(); window.removeEventListener("noxen-settings-updated", calcFg); };
   }, []);
+  useEffect(() => {
+    const url = noxenAuth.profile?.mc_skin_url;
+    const variant = noxenAuth.profile?.mc_skin_variant === "slim" ? "slim" : "classic";
+    if (!url) { setWebSkinPreview(null); return; }
+    let alive = true;
+    void invoke<string>("fetch_texture_data_url", { url }).then(d => renderSkinFrontPreview(d, variant)).then(p => { if (alive) setWebSkinPreview(p); }).catch(() => { if (alive) setWebSkinPreview(null); });
+    return () => { alive = false; };
+  }, [noxenAuth.profile?.mc_skin_url, noxenAuth.profile?.mc_skin_variant]);
+  useEffect(() => {
+    if (!confirmWebSkinOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !applyingWebSkin) setConfirmWebSkinOpen(false); };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [confirmWebSkinOpen, applyingWebSkin]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
 
@@ -271,6 +316,30 @@ export default function SkinsPage({
     catch (err) { onToast?.(err instanceof Error ? err.message : String(err)); }
     finally { setNoxenBusy(false); }
   };
+  const runMsAction = async (fn: () => Promise<MsAuthSnapshot>, okMsg?: string) => {
+    setNoxenBusy(true);
+    try {
+      const snap = await fn(); setMsAuth(snap);
+      if (snap.status === "authenticated" && snap.ownsGame && snap.profile) {
+        setAccountsState(await upsertMicrosoftAccount(snap.profile, true));
+        void getNoxenAuthState().then(setNoxenAuth).catch(() => {});
+      } else if (snap.status === "signed_out" && !snap.hasSavedSession) {
+        setAccountsState(removeMicrosoftAccounts());
+      }
+      if (okMsg) onToast?.(okMsg);
+    } catch (err) { onToast?.(err instanceof Error ? err.message : String(err)); } finally { setNoxenBusy(false); }
+  };
+  const handleApplyWebSkin = async () => {
+    const url = noxenAuth.profile?.mc_skin_url;
+    if (!url || applyingWebSkin) return;
+    const variant = noxenAuth.profile?.mc_skin_variant === "slim" ? "slim" : "classic";
+    setApplyingWebSkin(true); setWebSkinError(null);
+    try {
+      const snap = await applyWebSkinToMs(url, variant); setMsAuth(snap);
+      if (snap.profile) setAccountsState(await upsertMicrosoftAccount(snap.profile, false));
+      setConfirmWebSkinOpen(false); onToast?.("Skin de Noxen Web aplicada a tu cuenta Microsoft");
+    } catch (err) { setWebSkinError(err instanceof Error ? err.message : String(err)); } finally { setApplyingWebSkin(false); }
+  };
   const openNoxenWeb = () => {
     void invoke("open_external_url", { url: "https://noxenlauncher.pages.dev/#cuenta" }).catch(() => onToast?.("No se pudo abrir la página de cuenta Noxen"));
   };
@@ -288,7 +357,7 @@ export default function SkinsPage({
   const availableCapes = DEFAULT_CAPES.filter(c => !!officialCapes[c.id]);
 
   return (
-    <div className="sk-skins-page">
+    <div className="sk-skins-page" style={{ ["--nx-auth-accent-fg" as string]: noxenAccentFg }}>
       <header className="sk-skins-topbar">
         <div className="sk-skins-title-wrap">
           <h1>{subTab === "skins" ? "Skins" : "Cuentas"}</h1>
@@ -299,18 +368,15 @@ export default function SkinsPage({
         </div>
 
         <div className="sk-skins-top-actions">
-          <button
-            type="button"
-            className="sk-sync-pill-btn"
-            onClick={async () => {
-              await syncAccountToDisk(activeAccount, instances.map(i => i.id));
-              onToast?.(`Skin y capa de ${activeAccount.username} sincronizadas`);
-            }}
-            title="Motor Universal Offline activo (Vanilla, Fabric, Forge, NeoForge). Clic para sincronizar."
-          >
-            <ShieldCheck size={14} />
-            <span>Offline Sync</span>
-          </button>
+          {activeAccount.type === "microsoft" ? (
+            <button type="button" className="sk-sync-pill-btn" onClick={() => void runMsAction(refreshMsSession, "Perfil Microsoft actualizado")} title="Cuenta Microsoft oficial verificada">
+              <ShieldCheck size={14} /><span>Microsoft Oficial</span>
+            </button>
+          ) : (
+            <button type="button" className="sk-sync-pill-btn" onClick={async () => { await syncAccountToDisk(activeAccount, instances.map(i => i.id)); onToast?.(`Skin y capa de ${activeAccount.username} sincronizadas`); }} title="Motor Universal Offline activo (Vanilla, Fabric, Forge, NeoForge). Clic para sincronizar.">
+              <ShieldCheck size={14} /><span>Offline Sync</span>
+            </button>
+          )}
 
           <div className="sk-segmented">
             <button
@@ -473,6 +539,22 @@ export default function SkinsPage({
           </div>
 
           <div className="sk-presets-panel">
+            {noxenAuth.profile?.mc_skin_url && (
+              <div className="nx-web-skin-card">
+                <div className="nx-web-skin-left">
+                  <div className="nx-web-skin-thumb">{webSkinPreview ? <img src={webSkinPreview} alt="Skin web" /> : <Shirt size={18} />}</div>
+                  <div className="nx-auth-profile-meta">
+                    <strong>Skin lista en Noxen Web</strong>
+                    <span>Modelo: {noxenAuth.profile.mc_skin_variant === "slim" ? "Delgado (Slim)" : "Clasico"}</span>
+                  </div>
+                </div>
+                {msAuth.status === "authenticated" && msAuth.ownsGame ? (
+                  <button type="button" className="nx-auth-btn primary nx-acc-inline-btn" onClick={() => { setWebSkinError(null); setConfirmWebSkinOpen(true); }}><Upload size={14} /><span>Aplicar a Microsoft</span></button>
+                ) : (
+                  <button type="button" className="nx-auth-btn nx-acc-inline-btn" onClick={() => { setAddModalTab("microsoft"); setAddModalOpen(true); }}><LogIn size={14} /><span>Conectar Microsoft</span></button>
+                )}
+              </div>
+            )}
             <div className="sk-presets-head">
               <strong>Skins por defecto</strong>
               <span>Clic para equipar</span>
@@ -526,6 +608,8 @@ export default function SkinsPage({
                   <div className="nx-auth-profile-meta">
                     <strong>{signed && np ? np.display_name : "Cuenta Noxen"}</strong>
                     <span>{signed && np ? `@${np.username}` : "Inicia sesion en tu navegador con regreso automatico por noxen://"}</span>
+                    {signed && np?.mc_username && <small className="nx-acc-tag-official">MC vinculado (informativo): {np.mc_username} <button type="button" className="nx-auth-icon-btn" style={{ width: 18, height: 18 }} disabled={noxenBusy} onClick={() => void runNoxenAction(unlinkNoxenMicrosoft, "Vinculacion quitada de Noxen")} title="Desvincular"><X size={11} /></button></small>}
+                    {signed && !np?.mc_uuid && msAuth.status === "authenticated" && msAuth.ownsGame && <button type="button" className="nx-auth-btn nx-acc-inline-btn" style={{ marginTop: 4, height: 26, fontSize: 11 }} disabled={noxenBusy} onClick={() => void runNoxenAction(linkCurrentMicrosoftToNoxen, "Minecraft vinculado a tu perfil Noxen")}>Vincular {msAuth.profile?.username} a Noxen</button>}
                     <small className={`nx-auth-status ${noxenAuth.status}`}>{noxenAuth.status === "offline_saved" ? <WifiOff size={11} /> : <ShieldCheck size={11} />}{st}</small>
                   </div>
                 </div>
@@ -541,14 +625,29 @@ export default function SkinsPage({
               </section>
             );
           })()}
+          {noxenAuth.profile?.mc_uuid && (msAuth.status !== "authenticated" || msAuth.profile?.rawUuid.toLowerCase() !== noxenAuth.profile.mc_uuid.replace(/-/g, "").toLowerCase()) && (
+            <div className="nx-acc-ms-banner">
+              <div className="nx-auth-profile-meta">
+                <strong>Cuenta Microsoft vinculada: {noxenAuth.profile.mc_username || "Minecraft"}</strong>
+                <span>En este PC inicia sesion una vez con Microsoft para activarla automaticamente.</span>
+              </div>
+              {msAuth.loginPending ? (
+                <button type="button" className="nx-auth-btn nx-acc-inline-btn" disabled={noxenBusy} onClick={() => void runMsAction(cancelMsLogin)}><LoaderCircle className="mods-spinner" size={14} /><span>Cancelar</span></button>
+              ) : (
+                <button type="button" className="nx-auth-btn primary nx-acc-inline-btn" disabled={noxenBusy || !msAuth.configured} onClick={() => void runMsAction(startMsLogin, "Abriendo Microsoft en tu navegador...")}><LogIn size={14} /><span>Iniciar con Microsoft</span></button>
+              )}
+            </div>
+          )}
+          {msAuth.error && <div className="nx-auth-note warn">{msAuth.error}</div>}
           <div className="sk-acc-create-bar nx-acc-toolbar">
-            <div className="nx-acc-toolbar-copy"><UserPlus size={16} color="var(--nx-accent)" /><span>Cuentas offline ({accountsState.accounts.length})</span></div>
+            <div className="nx-acc-toolbar-copy"><UserPlus size={16} color="var(--nx-accent)" /><span>Cuentas de juego ({accountsState.accounts.length})</span></div>
             <div className="nx-acc-toolbar-btns">
+              <button type="button" className="nx-auth-btn nx-acc-inline-btn" onClick={() => { setAddModalTab("microsoft"); setAddModalOpen(true); }}><ShieldCheck size={14} /><span>Microsoft</span></button>
               <button type="button" className="nx-auth-btn nx-acc-inline-btn" onClick={() => { setAddModalTab("noxen"); setAddModalOpen(true); }}><NoxenLogo size={14} variant="badge" /><span>Noxen</span></button>
               <button type="button" className="sk-add-btn" onClick={() => { setAddModalTab("offline"); setAddModalOpen(true); }}><Plus size={14} /> Añadir cuenta</button>
             </div>
           </div>
-          <AddAccountModal open={addModalOpen} initialTab={addModalTab} existingUsernames={accountsState.accounts.map(a => a.username)} officialSkins={officialSkins} thumbs3d={thumbs3d} auth={noxenAuth} onClose={() => setAddModalOpen(false)} onCreateOffline={handleCreateOfflineAccount} onAuthAction={runNoxenAction} onOpenWebProfile={openNoxenWeb} onToast={onToast} />
+          <AddAccountModal open={addModalOpen} initialTab={addModalTab} existingUsernames={accountsState.accounts.map(a => a.username)} officialSkins={officialSkins} thumbs3d={thumbs3d} auth={noxenAuth} msAuth={msAuth} onClose={() => setAddModalOpen(false)} onCreateOffline={handleCreateOfflineAccount} onAuthAction={runNoxenAction} onMsAction={runMsAction} onOpenWebProfile={openNoxenWeb} onToast={onToast} />
           <div className="sk-acc-list">
             {accountsState.accounts.map(acc => {
               const isCurrent = acc.id === activeAccount.id;
@@ -597,7 +696,7 @@ export default function SkinsPage({
                         <>
                           <strong style={{ fontSize: 13.5, display: "block" }}>{acc.username}</strong>
                           <span style={{ fontSize: 11.5, color: "var(--nx-text-muted)" }}>
-                            Offline · {acc.model === "slim" ? "Slim" : "Clásico"}
+                            {acc.type === "microsoft" ? "Microsoft \u00b7 Oficial" : "Offline"} {"\u00b7"} {acc.model === "slim" ? "Slim" : "Clasico"}
                             {acc.capeDataUrl ? " · Capa" : ""}
                           </span>
                         </>
@@ -635,6 +734,7 @@ export default function SkinsPage({
                     >
                       <Shirt size={14} />
                     </button>
+                    {acc.type !== "microsoft" && (<>
                     <button
                       type="button"
                       className="sk-icon-square"
@@ -664,12 +764,41 @@ export default function SkinsPage({
                         <Trash2 size={14} />
                       </button>
                     )}
+                    </>)}
                   </div>
                 </div>
               );
             })}
           </div>
         </>
+      )}
+      {confirmWebSkinOpen && noxenAuth.profile?.mc_skin_url && (
+        <ModalPortal>
+          <div className="nx-acc-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !applyingWebSkin) setConfirmWebSkinOpen(false); }}>
+            <div className="nx-acc-modal" role="dialog" aria-modal="true" aria-label="Confirmar skin oficial" style={{ ["--nx-auth-accent-fg" as string]: noxenAccentFg }}>
+              <div className="nx-acc-modal-head">
+                <div className="nx-auth-brand"><NoxenLogo size={18} variant="badge" /><span>Aplicar skin a Microsoft</span></div>
+                <button type="button" className="nx-auth-icon-btn" disabled={applyingWebSkin} onClick={() => setConfirmWebSkinOpen(false)} aria-label="Cerrar"><X size={15} /></button>
+              </div>
+              <div className="nx-acc-preview-row">
+                <div className="nx-web-skin-thumb">{webSkinPreview ? <img src={webSkinPreview} alt="Vista previa" /> : <Shirt size={20} />}</div>
+                <div className="nx-auth-profile-meta">
+                  <strong>{msAuth.profile?.username || "Cuenta Microsoft"}</strong>
+                  <span>Modelo: {noxenAuth.profile.mc_skin_variant === "slim" ? "Delgado (Slim)" : "Clasico"}</span>
+                </div>
+              </div>
+              <p className="nx-auth-desc">Esta accion subira la skin guardada en Noxen Web a tu cuenta oficial de Minecraft mediante la API de Mojang/Microsoft.</p>
+              {webSkinError && <div className="nx-auth-note warn">{webSkinError}</div>}
+              <div className="nx-acc-modal-foot">
+                <button type="button" className="nx-auth-btn" disabled={applyingWebSkin} onClick={() => setConfirmWebSkinOpen(false)}>Cancelar</button>
+                <button type="button" className="nx-auth-btn primary" disabled={applyingWebSkin} onClick={() => void handleApplyWebSkin()}>
+                  {applyingWebSkin ? <LoaderCircle className="mods-spinner" size={14} /> : <Check size={14} />}
+                  <span>{applyingWebSkin ? "Aplicando..." : "Confirmar y aplicar"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

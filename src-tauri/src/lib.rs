@@ -8,6 +8,7 @@ mod launch;
 mod content;
 mod system;
 mod noxen_auth;
+mod ms_auth;
 
 use tauri::AppHandle;
 use utils::show_main_window;
@@ -48,6 +49,7 @@ pub fn run() {
         }))
         .manage(http_client)
         .manage(noxen_auth::NoxenAuthState::default())
+        .manage(ms_auth::MsAuthState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
@@ -113,6 +115,7 @@ pub fn run() {
                 }
             }
             noxen_auth::spawn_session_bootstrap_and_refresh_loop(app.handle().clone());
+            ms_auth::spawn_ms_bootstrap(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -202,6 +205,14 @@ pub fn run() {
             noxen_auth::noxen_auth_cancel_login,
             noxen_auth::noxen_auth_refresh,
             noxen_auth::noxen_auth_logout,
+            noxen_auth::noxen_unlink_microsoft,
+            noxen_auth::noxen_link_current_microsoft,
+            ms_auth::ms_auth_get_state,
+            ms_auth::ms_auth_start_login,
+            ms_auth::ms_auth_cancel_login,
+            ms_auth::ms_auth_refresh,
+            ms_auth::ms_auth_logout,
+            ms_auth::ms_apply_web_skin,
             take_install_prefs
         ])
         .run(tauri::generate_context!())

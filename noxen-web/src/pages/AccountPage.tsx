@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { User as AuthUser } from "@supabase/supabase-js";
-import { AlertTriangle, Check, Eye, EyeOff, LogOut, Shield, ShieldCheck, Trash2, Upload, User, X } from "lucide-react";
+import { AlertTriangle, Check, Eye, EyeOff, LogOut, Shield, ShieldCheck, Shirt, Trash2, Upload, User, X } from "lucide-react";
 import NoxenLogo from "../NoxenLogo";
-import { checkUsernameAvailable, deleteMyAccount, formatAuthError, removeMyAvatar, signInWithEmail, signInWithGoogle, signOutAccount, signUpWithEmail, updateMyProfile, uploadMyAvatar, validateAvatarFile, validateDisplayName, validateEmail, validatePassword, validateUsername, type Profile } from "../lib/accountService";
+import { checkUsernameAvailable, deleteMyAccount, formatAuthError, removeMyAvatar, removeMyMcSkin, signInWithEmail, signInWithGoogle, signOutAccount, signUpWithEmail, updateMyMcSkinVariant, updateMyProfile, uploadMyAvatar, uploadMyMcSkin, validateAvatarFile, validateDisplayName, validateEmail, validatePassword, validateUsername, type Profile } from "../lib/accountService";
 
 interface Props {
   user: AuthUser | null; profile: Profile | null; authLoading: boolean; configured: boolean;
@@ -30,6 +30,9 @@ function PasswordInput({ label, value, onChange, show, onToggle, placeholder, au
 
 export default function AccountPage({ user, profile, authLoading, configured, oauthError, onClearOAuthError, onProfileUpdated, onAccountDeleted, onOpenPrivacy }: Props) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const skinFileRef = useRef<HTMLInputElement | null>(null);
+  const [skinVariant, setSkinVariant] = useState<"classic" | "slim">("classic");
+  const [skinPreview, setSkinPreview] = useState<string | null>(null);
   const [mode, setMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [confirmPassword, setConfirmPassword] = useState("");
   const [showPass, setShowPass] = useState(false); const [showConfirm, setShowConfirm] = useState(false);
@@ -43,6 +46,25 @@ export default function AccountPage({ user, profile, authLoading, configured, oa
 
   useEffect(() => { if (profile) { setDisplayName(profile.display_name); setUsername(profile.username); setAvailability("same"); } }, [profile]);
   useEffect(() => { setAvatarBroken(false); }, [profile?.avatar_url]);
+  useEffect(() => {
+    if (profile?.mc_skin_variant === "slim" || profile?.mc_skin_variant === "classic") setSkinVariant(profile.mc_skin_variant);
+    const url = profile?.mc_skin_url ?? null;
+    if (!url) { setSkinPreview(null); return; }
+    let alive = true;
+    const img = new window.Image(); img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (!alive) return;
+      const c = document.createElement("canvas"); c.width = 16; c.height = 32; const ctx = c.getContext("2d");
+      if (!ctx) { setSkinPreview(url); return; }
+      ctx.imageSmoothingEnabled = false; const v = profile?.mc_skin_variant === "slim" ? 3 : 4; const old = img.height < 64;
+      ctx.drawImage(img, 8, 8, 8, 8, 4, 0, 8, 8); ctx.drawImage(img, 40, 8, 8, 8, 4, 0, 8, 8); ctx.drawImage(img, 20, 20, 8, 12, 4, 8, 8, 12);
+      ctx.drawImage(img, 44, 20, v, 12, 4 - v, 8, v, 12); ctx.drawImage(img, old ? 44 : 36, old ? 20 : 52, v, 12, 12, 8, v, 12);
+      ctx.drawImage(img, 4, 20, 4, 12, 4, 20, 4, 12); ctx.drawImage(img, old ? 4 : 20, old ? 20 : 52, 4, 12, 8, 20, 4, 12);
+      try { setSkinPreview(c.toDataURL("image/png")); } catch { setSkinPreview(url); }
+    };
+    img.onerror = () => { if (alive) setSkinPreview(url); }; img.src = url;
+    return () => { alive = false; };
+  }, [profile?.mc_skin_url, profile?.mc_skin_variant]);
   useEffect(() => {
     if (!confirmOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && busy !== "delete") setConfirmOpen(false); };
@@ -107,6 +129,26 @@ export default function AccountPage({ user, profile, authLoading, configured, oa
     const fErr = validateAvatarFile(file); if (fErr) { setNotice({ kind: "err", text: fErr }); return; }
     setBusy("avatar");
     try { const next = await uploadMyAvatar(user.id, file, profile.avatar_path); onProfileUpdated(next); setAvatarBroken(false); setNotice({ kind: "ok", text: "Icono actualizado." }); }
+    catch (err) { setNotice({ kind: "err", text: formatAuthError(err) }); } finally { setBusy(null); }
+  };
+  const handleSkinUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file || !user || !profile) return;
+    setNotice(null); setBusy("skin");
+    try { const next = await uploadMyMcSkin(user.id, file, skinVariant, profile.mc_skin_path ?? null); onProfileUpdated(next); setNotice({ kind: "ok", text: "Skin guardada. Aplicala a Microsoft desde el launcher." }); }
+    catch (err) { setNotice({ kind: "err", text: formatAuthError(err) }); } finally { setBusy(null); }
+  };
+  const handleSkinVariant = async (nextVar: "classic" | "slim") => {
+    setSkinVariant(nextVar);
+    if (!user || !profile?.mc_skin_url || profile.mc_skin_variant === nextVar) return;
+    setNotice(null); setBusy("skin-var");
+    try { const next = await updateMyMcSkinVariant(user.id, nextVar); onProfileUpdated(next); setNotice({ kind: "ok", text: "Modelo de skin actualizado." }); }
+    catch (err) { setNotice({ kind: "err", text: formatAuthError(err) }); } finally { setBusy(null); }
+  };
+  const handleRemoveSkin = async () => {
+    if (!user || !profile) return;
+    setNotice(null); setBusy("skin-rm");
+    try { const next = await removeMyMcSkin(user.id, profile.mc_skin_path ?? null); onProfileUpdated(next); setNotice({ kind: "ok", text: "Skin eliminada." }); }
     catch (err) { setNotice({ kind: "err", text: formatAuthError(err) }); } finally { setBusy(null); }
   };
   const handleRemoveAvatar = async () => {
@@ -207,6 +249,27 @@ export default function AccountPage({ user, profile, authLoading, configured, oa
           <button type="submit" disabled={!canSave} className={GRAD_BTN}><Check size={15} /><span>{busy === "save" ? "Guardando..." : "Guardar cambios"}</span></button>
         </div>
       </form>
+      <section className="rounded-2xl border border-white/[0.08] bg-[#101014] p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h2 className="font-display text-[17px] font-semibold text-white">Minecraft y skin para el launcher</h2><p className="mt-1 text-[12.5px] text-zinc-400">PNG 64x64 o 64x32 (max. 512 KB). Desde el launcher podras aplicarla a Microsoft confirmando primero.</p></div>
+          {profile.mc_username && <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-violet-500/12 px-3 py-1 text-[12px] font-medium text-violet-200"><Shirt size={13} />{profile.mc_username}</span>}
+        </div>
+        {profile.mc_uuid && <p className="mt-2 text-[11.5px] text-zinc-500">UUID vinculado (solo informativo): <code>{profile.mc_uuid}</code></p>}
+        <div className="mt-4 flex flex-wrap items-center gap-4">
+          <div className="grid h-16 w-16 place-items-center overflow-hidden rounded-xl border border-white/10 bg-[#09090c]">
+            {skinPreview ? <img src={skinPreview} alt="Skin Minecraft" className="h-14 w-14 object-contain" style={{ imageRendering: "pixelated" }} /> : <Shirt size={22} className="text-zinc-500" />}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={busy !== null} onClick={() => void handleSkinVariant("classic")} className={`h-9 cursor-pointer rounded-lg border px-3 text-[12.5px] font-medium transition ${skinVariant === "classic" ? "border-violet-400/60 bg-violet-500/20 text-white" : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white"}`}>Clasico (4px)</button>
+            <button type="button" disabled={busy !== null} onClick={() => void handleSkinVariant("slim")} className={`h-9 cursor-pointer rounded-lg border px-3 text-[12.5px] font-medium transition ${skinVariant === "slim" ? "border-violet-400/60 bg-violet-500/20 text-white" : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white"}`}>Delgado (Slim)</button>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <input ref={skinFileRef} type="file" accept="image/png" onChange={e => void handleSkinUpload(e)} className="hidden" />
+          <button type="button" disabled={busy !== null} onClick={() => skinFileRef.current?.click()} className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/15 px-4 text-[13px] font-medium text-violet-100 transition hover:bg-violet-500/25 disabled:opacity-60"><Upload size={15} /><span>{busy === "skin" ? "Subiendo..." : "Subir skin (.png)"}</span></button>
+          {profile.mc_skin_url && <button type="button" disabled={busy !== null} onClick={() => void handleRemoveSkin()} className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-white/10 px-4 text-[13px] text-zinc-300 transition hover:bg-white/[0.06] disabled:opacity-60"><X size={15} /><span>Quitar skin</span></button>}
+        </div>
+      </section>
       <section className="rounded-2xl border border-white/[0.08] bg-[#101014] p-6">
         <h2 className="font-display text-[17px] font-semibold text-white">Zona peligrosa</h2><p className="mt-1 text-[13px] text-zinc-400">Eliminar tu cuenta borra de forma permanente tu perfil, tu icono guardado y tu acceso.</p>
         <button type="button" onClick={() => { setConfirmText(""); setConfirmOpen(true); }} className="mt-4 inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 text-[13px] font-medium text-rose-200 transition hover:bg-rose-500/20"><Trash2 size={15} /><span>Borrar cuenta</span></button>

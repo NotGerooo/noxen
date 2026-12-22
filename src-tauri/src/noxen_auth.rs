@@ -22,6 +22,16 @@ pub struct NoxenProfile {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub role: String,
+    #[serde(default)]
+    pub mc_username: Option<String>,
+    #[serde(default)]
+    pub mc_uuid: Option<String>,
+    #[serde(default)]
+    pub mc_skin_url: Option<String>,
+    #[serde(default)]
+    pub mc_skin_variant: Option<String>,
+    #[serde(default)]
+    pub mc_skin_updated_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,6 +57,10 @@ struct StoredCredential {
     a: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     r: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mc_u: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mc_id: Option<String>,
 }
 
 struct PendingPkce {
@@ -111,6 +125,11 @@ struct ProfileRow {
     display_name: String,
     avatar_url: Option<String>,
     role: Option<String>,
+    #[serde(default)] mc_username: Option<String>,
+    #[serde(default)] mc_uuid: Option<String>,
+    #[serde(default)] mc_skin_url: Option<String>,
+    #[serde(default)] mc_skin_variant: Option<String>,
+    #[serde(default)] mc_skin_updated_at: Option<String>,
 }
 
 enum AuthApiError { Network(String), Auth(String) }
@@ -237,7 +256,7 @@ fn save_credential(cred: &StoredCredential) -> Result<(), String> {
             raw = serde_json::to_string(&compact).map_err(|e| e.to_string())?;
         }
         if raw.len() > MAX_STORED_JSON_BYTES || raw.encode_utf16().count() * 2 > 2200 {
-            compact.u = None; compact.d = None; compact.r = None;
+            compact.u = None; compact.d = None; compact.r = None; compact.mc_u = None; compact.mc_id = None;
             raw = serde_json::to_string(&compact).map_err(|e| e.to_string())?;
         }
         let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| e.to_string())?;
@@ -265,13 +284,15 @@ fn cred_from_session(rt: &str, uid: &str, profile: Option<&NoxenProfile>) -> Sto
         d: profile.map(|p| p.display_name.clone()),
         a: profile.and_then(|p| p.avatar_url.clone()),
         r: profile.map(|p| p.role.clone()),
+        mc_u: profile.and_then(|p| p.mc_username.clone()),
+        mc_id: profile.and_then(|p| p.mc_uuid.clone()),
     }
 }
 
 fn profile_from_cred(c: &StoredCredential) -> Option<NoxenProfile> {
     let u = c.u.clone()?;
     let d = c.d.clone().unwrap_or_else(|| u.clone());
-    Some(NoxenProfile { id: c.uid.clone(), username: u, display_name: d, avatar_url: c.a.clone(), role: c.r.clone().unwrap_or_else(|| "user".into()) })
+    Some(NoxenProfile { id: c.uid.clone(), username: u, display_name: d, avatar_url: c.a.clone(), role: c.r.clone().unwrap_or_else(|| "user".into()), mc_username: c.mc_u.clone(), mc_uuid: c.mc_id.clone(), mc_skin_url: None, mc_skin_variant: None, mc_skin_updated_at: None })
 }
 
 async fn parse_token_resp(resp: reqwest::Response) -> Result<TokenResponse, AuthApiError> {
@@ -309,25 +330,24 @@ async fn refresh_token_api(http: &reqwest::Client, cfg: &SupabaseConfig, rt: &st
 
 async fn fetch_profile(http: &reqwest::Client, cfg: &SupabaseConfig, access_token: &str, uid: &str) -> Result<NoxenProfile, AuthApiError> {
     let url = format!("{}/rest/v1/profiles", cfg.url);
-    for attempt in 0..2 {
+    let mut cols = "id,username,display_name,avatar_url,role,mc_username,mc_uuid,mc_skin_url,mc_skin_variant,mc_skin_updated_at";
+    for attempt in 0..3 {
         let resp = http.get(&url)
             .header("apikey", &cfg.anon_key)
             .bearer_auth(access_token)
-            .query(&[("select", "id,username,display_name,avatar_url,role"), ("id", &format!("eq.{uid}")), ("limit", "1")])
+            .query(&[("select", cols), ("id", &format!("eq.{uid}")), ("limit", "1")])
             .send().await.map_err(|e| AuthApiError::Network(format!("Sin conexion al cargar perfil: {e}")))?;
         let status = resp.status();
-        if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(AuthApiError::Auth("Tu sesion expiro. Inicia sesion de nuevo.".into()));
-        }
-        if !status.is_success() {
-            return Err(AuthApiError::Network(format!("Error cargando perfil (HTTP {status}).")));
-        }
+        if status.as_u16() == 400 && cols.contains("mc_username") { cols = "id,username,display_name,avatar_url,role"; continue; }
+        if status.as_u16() == 401 || status.as_u16() == 403 { return Err(AuthApiError::Auth("Tu sesion expiro. Inicia sesion de nuevo.".into())); }
+        if !status.is_success() { return Err(AuthApiError::Network(format!("Error cargando perfil (HTTP {status})."))); }
         let rows = resp.json::<Vec<ProfileRow>>().await.map_err(|e| AuthApiError::Network(e.to_string()))?;
         if let Some(row) = rows.into_iter().next() {
             let avatar = row.avatar_url.filter(|s| s.starts_with("https://"));
-            return Ok(NoxenProfile { id: row.id, username: row.username, display_name: row.display_name, avatar_url: avatar, role: row.role.unwrap_or_else(|| "user".into()) });
+            let skin = row.mc_skin_url.filter(|s| s.starts_with("https://"));
+            return Ok(NoxenProfile { id: row.id, username: row.username, display_name: row.display_name, avatar_url: avatar, role: row.role.unwrap_or_else(|| "user".into()), mc_username: row.mc_username, mc_uuid: row.mc_uuid, mc_skin_url: skin, mc_skin_variant: row.mc_skin_variant, mc_skin_updated_at: row.mc_skin_updated_at });
         }
-        if attempt == 0 { tokio::time::sleep(Duration::from_millis(500)).await; }
+        if attempt < 2 { tokio::time::sleep(Duration::from_millis(450)).await; }
     }
     Err(AuthApiError::Network("Tu perfil todavia se esta creando. Intenta actualizar en unos segundos.".into()))
 }
@@ -521,4 +541,31 @@ pub async fn noxen_auth_logout(app: AppHandle) -> Result<NoxenAuthSnapshot, Stri
     };
     emit_auth(&app, &snap);
     Ok(snap)
+}
+pub(crate) fn supabase_base_url() -> Option<String> { get_config().map(|c| c.url) }
+pub(crate) async fn sync_linked_mc_info(app: &AppHandle, mc_username: Option<&str>, mc_uuid: Option<&str>) -> Result<NoxenAuthSnapshot, String> {
+    let state = app.state::<NoxenAuthState>();
+    let Some(cfg) = get_config() else { let inner = state.inner.lock().await; return Ok(build_snapshot(&inner)); };
+    let (at, uid) = { let inner = state.inner.lock().await; (inner.access_token.clone(), inner.user_id.clone()) };
+    let (Some(tok), Some(u)) = (at, uid) else { let inner = state.inner.lock().await; return Ok(build_snapshot(&inner)); };
+    let http = app.state::<reqwest::Client>();
+    let resp = http.patch(format!("{}/rest/v1/profiles", cfg.url)).header("apikey", &cfg.anon_key).bearer_auth(&tok)
+        .header("Prefer", "return=minimal").query(&[("id", &format!("eq.{u}"))])
+        .json(&serde_json::json!({ "mc_username": mc_username, "mc_uuid": mc_uuid })).send().await.map_err(|e| format!("Sin conexion: {e}"))?;
+    if !resp.status().is_success() { return Err(format!("No se pudo actualizar Minecraft vinculado (HTTP {}).", resp.status())); }
+    let snap = {
+        let mut inner = state.inner.lock().await;
+        if let Some(p) = inner.profile.as_mut() { p.mc_username = mc_username.map(|s| s.to_string()); p.mc_uuid = mc_uuid.map(|s| s.to_string()); }
+        if let Some(rt) = inner.refresh_token.clone() { let cred = cred_from_session(&rt, &u, inner.profile.as_ref()); let _k = state.keyring_lock.lock().await; let _ = save_credential(&cred); }
+        build_snapshot(&inner)
+    };
+    emit_auth(app, &snap); Ok(snap)
+}
+#[tauri::command]
+pub async fn noxen_unlink_microsoft(app: AppHandle) -> Result<NoxenAuthSnapshot, String> { sync_linked_mc_info(&app, None, None).await }
+#[tauri::command]
+pub async fn noxen_link_current_microsoft(app: AppHandle) -> Result<NoxenAuthSnapshot, String> {
+    let snap = crate::ms_auth::ms_auth_get_state(app.clone()).await?;
+    let prof = snap.profile.filter(|_| snap.owns_game && snap.status == "authenticated").ok_or_else(|| "Inicia sesion con Microsoft primero.".to_string())?;
+    sync_linked_mc_info(&app, Some(&prof.username), Some(&prof.uuid)).await
 }
