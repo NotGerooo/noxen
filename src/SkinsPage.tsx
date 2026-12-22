@@ -272,7 +272,7 @@ export default function SkinsPage({
     finally { setNoxenBusy(false); }
   };
   const openNoxenWeb = () => {
-    void invoke("open_external_url", { url: "https://noxenlauncher.pages.dev/#cuenta" }).catch(() => onToast?.("No se pudo abrir la pagina de cuenta Noxen"));
+    void invoke("open_external_url", { url: "https://noxenlauncher.pages.dev/#cuenta" }).catch(() => onToast?.("No se pudo abrir la página de cuenta Noxen"));
   };
   const handleCreateOfflineAccount = (input: CreateOfflineAccountInput) => {
     const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `acc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -518,7 +518,7 @@ export default function SkinsPage({
             const np = noxenAuth.profile;
             const signed = noxenAuth.status === "authenticated" || noxenAuth.status === "offline_saved" || Boolean(np);
             const hasImg = Boolean(np?.avatar_url && np.avatar_url.startsWith("https://") && !noxenAvatarBroken);
-            const st = noxenAuth.status === "authenticated" ? "Sesion activa" : noxenAuth.status === "offline_saved" ? "Guardada (sin conexion)" : noxenAuth.status === "checking" ? "Verificando..." : noxenAuth.loginPending ? "Esperando navegador..." : "Sin sesion";
+            const st = noxenAuth.status === "authenticated" ? "Sesión activa" : noxenAuth.status === "offline_saved" ? "Guardada (sin conexión)" : noxenAuth.status === "checking" ? "Verificando..." : noxenAuth.loginPending ? "Esperando navegador..." : "Sin sesión";
             return (
               <section className="nx-acc-noxen-card" style={{ ["--nx-auth-accent-fg" as string]: noxenAccentFg }}>
                 <div className="nx-acc-noxen-left">
@@ -530,12 +530,12 @@ export default function SkinsPage({
                   </div>
                 </div>
                 <div className="nx-acc-noxen-actions">
-                  {!signed && !noxenAuth.loginPending && (<button type="button" className="nx-auth-btn primary nx-acc-inline-btn" disabled={noxenBusy || !noxenAuth.configured} onClick={() => void runNoxenAction(startNoxenLogin, "Abriendo navegador...")}><LogIn size={14} /><span>Iniciar sesion</span></button>)}
+                  {!signed && !noxenAuth.loginPending && (<button type="button" className="nx-auth-btn primary nx-acc-inline-btn" disabled={noxenBusy || !noxenAuth.configured} onClick={() => void runNoxenAction(startNoxenLogin, "Abriendo navegador...")}><LogIn size={14} /><span>Iniciar sesión</span></button>)}
                   {noxenAuth.loginPending && (<button type="button" className="nx-auth-btn nx-acc-inline-btn" disabled={noxenBusy} onClick={() => void runNoxenAction(cancelNoxenLogin)}><LoaderCircle className="mods-spinner" size={14} /><span>Cancelar</span></button>)}
                   {signed && (<>
                     <button type="button" className="sk-icon-square" style={{ width: 34, height: 34 }} disabled={noxenBusy} onClick={() => void runNoxenAction(refreshNoxenSession, "Perfil actualizado")} title="Actualizar perfil"><RefreshCw size={14} /></button>
                     <button type="button" className="sk-icon-square" style={{ width: 34, height: 34 }} onClick={openNoxenWeb} title="Gestionar cuenta en la web"><ExternalLink size={14} /></button>
-                    <button type="button" className="nx-auth-btn danger nx-acc-inline-btn" disabled={noxenBusy} onClick={() => void runNoxenAction(logoutNoxenAccount, "Sesion Noxen cerrada")}><LogOut size={14} /><span>Cerrar sesion</span></button>
+                    <button type="button" className="nx-auth-btn danger nx-acc-inline-btn" disabled={noxenBusy} onClick={() => void runNoxenAction(logoutNoxenAccount, "Sesión Noxen cerrada")}><LogOut size={14} /><span>Cerrar sesión</span></button>
                   </>)}
                 </div>
               </section>
@@ -545,7 +545,7 @@ export default function SkinsPage({
             <div className="nx-acc-toolbar-copy"><UserPlus size={16} color="var(--nx-accent)" /><span>Cuentas offline ({accountsState.accounts.length})</span></div>
             <div className="nx-acc-toolbar-btns">
               <button type="button" className="nx-auth-btn nx-acc-inline-btn" onClick={() => { setAddModalTab("noxen"); setAddModalOpen(true); }}><NoxenLogo size={14} variant="badge" /><span>Noxen</span></button>
-              <button type="button" className="sk-add-btn" onClick={() => { setAddModalTab("offline"); setAddModalOpen(true); }}><Plus size={14} /> Anadir cuenta</button>
+              <button type="button" className="sk-add-btn" onClick={() => { setAddModalTab("offline"); setAddModalOpen(true); }}><Plus size={14} /> Añadir cuenta</button>
             </div>
           </div>
           <AddAccountModal open={addModalOpen} initialTab={addModalTab} existingUsernames={accountsState.accounts.map(a => a.username)} officialSkins={officialSkins} thumbs3d={thumbs3d} auth={noxenAuth} onClose={() => setAddModalOpen(false)} onCreateOffline={handleCreateOfflineAccount} onAuthAction={runNoxenAction} onOpenWebProfile={openNoxenWeb} onToast={onToast} />

@@ -88,14 +88,14 @@ export default function NoxenAccountMenu({ onToast }: { onToast: (msg: string) =
 
   const openWebProfile = () => {
     void invoke("open_external_url", { url: "https://noxenlauncher.pages.dev/#cuenta" })
-      .catch(() => onToast("No se pudo abrir la pagina de cuenta Noxen"));
+      .catch(() => onToast("No se pudo abrir la página de cuenta Noxen"));
     setOpen(false);
   };
 
   const p = auth.profile;
   const isSigned = auth.status === "authenticated" || auth.status === "offline_saved" || Boolean(p);
   const showImg = isSafeAvatar(p?.avatar_url) && !avatarBroken;
-  const statusLabel = auth.status === "authenticated" ? "Sesion activa" : auth.status === "offline_saved" ? "Guardada (sin conexion)" : auth.status === "checking" ? "Verificando..." : auth.loginPending ? "Esperando navegador..." : "Sin sesion";
+  const statusLabel = auth.status === "authenticated" ? "Sesión activa" : auth.status === "offline_saved" ? "Guardada (sin conexión)" : auth.status === "checking" ? "Verificando..." : auth.loginPending ? "Esperando navegador..." : "Sin sesión";
 
   return (
     <>
@@ -147,7 +147,7 @@ export default function NoxenAccountMenu({ onToast }: { onToast: (msg: string) =
             {!isSigned && !auth.loginPending && (
               <button type="button" className="nx-auth-btn primary" disabled={busy || !auth.configured} onClick={() => void run(startNoxenLogin, "Abriendo navegador para iniciar sesion...")}>
                 {busy ? <Loader2 size={14} className="nx-auth-spin" /> : <LogIn size={14} />}
-                <span>Iniciar sesion con Google</span>
+                <span>Iniciar sesión con Google</span>
               </button>
             )}
             {auth.loginPending && (
@@ -158,7 +158,7 @@ export default function NoxenAccountMenu({ onToast }: { onToast: (msg: string) =
             )}
             {isSigned && (
               <>
-                <button type="button" className="nx-auth-btn" disabled={busy} onClick={() => void run(refreshNoxenSession, "Sesion actualizada")}>
+                <button type="button" className="nx-auth-btn" disabled={busy} onClick={() => void run(refreshNoxenSession, "Sesión actualizada")}>
                   {busy ? <Loader2 size={14} className="nx-auth-spin" /> : <RefreshCw size={14} />}
                   <span>Actualizar perfil</span>
                 </button>
@@ -166,9 +166,9 @@ export default function NoxenAccountMenu({ onToast }: { onToast: (msg: string) =
                   <ExternalLink size={14} />
                   <span>Gestionar cuenta en la web</span>
                 </button>
-                <button type="button" className="nx-auth-btn danger" disabled={busy} onClick={() => { void run(logoutNoxenAccount, "Sesion Noxen cerrada"); setOpen(false); }}>
+                <button type="button" className="nx-auth-btn danger" disabled={busy} onClick={() => { void run(logoutNoxenAccount, "Sesión Noxen cerrada"); setOpen(false); }}>
                   <LogOut size={14} />
-                  <span>Cerrar sesion</span>
+                  <span>Cerrar sesión</span>
                 </button>
               </>
             )}

@@ -96,7 +96,7 @@ export default function AddAccountModal({
     e.target.value = "";
     if (!file) return;
     if (file.type !== "image/png" && !file.name.toLowerCase().endsWith(".png")) {
-      setFormErr("Selecciona una imagen PNG valida."); return;
+      setFormErr("Selecciona una imagen PNG válida."); return;
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -140,15 +140,15 @@ export default function AddAccountModal({
   const p = auth.profile;
   const isSigned = auth.status === "authenticated" || auth.status === "offline_saved" || Boolean(p);
   const showImg = isSafeAvatar(p?.avatar_url) && !avatarBroken;
-  const statusLabel = auth.status === "authenticated" ? "Sesion activa" : auth.status === "offline_saved" ? "Guardada (sin conexion)" : auth.status === "checking" ? "Verificando..." : auth.loginPending ? "Esperando navegador..." : "Sin sesion";
+  const statusLabel = auth.status === "authenticated" ? "Sesión activa" : auth.status === "offline_saved" ? "Guardada (sin conexión)" : auth.status === "checking" ? "Verificando..." : auth.loginPending ? "Esperando navegador..." : "Sin sesión";
   const presetList = DEFAULT_SKINS.filter(def => Boolean(officialSkins[def.id]));
 
   return (
     <ModalPortal>
       <div className="nx-acc-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className="nx-acc-modal" role="dialog" aria-modal="true" aria-label="Anadir cuenta" style={{ ["--nx-auth-accent-fg" as string]: accentFg }}>
+        <div className="nx-acc-modal" role="dialog" aria-modal="true" aria-label="Añadir cuenta" style={{ ["--nx-auth-accent-fg" as string]: accentFg }}>
           <div className="nx-acc-modal-head">
-            <div className="nx-auth-brand"><NoxenLogo size={18} variant="badge" /><span>Anadir cuenta</span></div>
+            <div className="nx-auth-brand"><NoxenLogo size={18} variant="badge" /><span>Añadir cuenta</span></div>
             <button type="button" className="nx-auth-icon-btn" onClick={onClose} aria-label="Cerrar"><X size={15} /></button>
           </div>
           <div className="sk-segmented nx-acc-modal-tabs">
@@ -165,7 +165,7 @@ export default function AddAccountModal({
                   <div className="nx-acc-model-row">
                     <span className="nx-acc-label">Skin: {skinLabel}</span>
                     <div className="nx-acc-model-btns">
-                      <button type="button" className={`sk-cape-pill ${model === "default" ? "active" : ""}`} onClick={() => setModel("default")}>Clasico</button>
+                      <button type="button" className={`sk-cape-pill ${model === "default" ? "active" : ""}`} onClick={() => setModel("default")}>Clásico</button>
                       <button type="button" className={`sk-cape-pill ${model === "slim" ? "active" : ""}`} onClick={() => setModel("slim")}>Slim</button>
                     </div>
                   </div>
@@ -221,20 +221,20 @@ export default function AddAccountModal({
               {auth.error && <div className="nx-auth-note warn">{auth.error}</div>}
               <div className="nx-auth-actions">
                 {!isSigned && !auth.loginPending && (
-                  <button type="button" className="nx-auth-btn primary" disabled={!auth.configured} onClick={() => void onAuthAction(startNoxenLogin, "Abriendo navegador para iniciar sesion...")}><LogIn size={14} /><span>Iniciar sesion con Google</span></button>
+                  <button type="button" className="nx-auth-btn primary" disabled={!auth.configured} onClick={() => void onAuthAction(startNoxenLogin, "Abriendo navegador para iniciar sesion...")}><LogIn size={14} /><span>Iniciar sesión con Google</span></button>
                 )}
                 {auth.loginPending && (
                   <button type="button" className="nx-auth-btn" onClick={() => void onAuthAction(cancelNoxenLogin)}><Loader2 size={14} className="nx-auth-spin" /><span>Esperando navegador... (Cancelar)</span></button>
                 )}
                 {isSigned && (
                   <>
-                    <button type="button" className="nx-auth-btn" onClick={() => void onAuthAction(refreshNoxenSession, "Sesion actualizada")}><RefreshCw size={14} /><span>Actualizar perfil</span></button>
+                    <button type="button" className="nx-auth-btn" onClick={() => void onAuthAction(refreshNoxenSession, "Sesión actualizada")}><RefreshCw size={14} /><span>Actualizar perfil</span></button>
                     <button type="button" className="nx-auth-btn" onClick={onOpenWebProfile}><ExternalLink size={14} /><span>Gestionar cuenta en la web</span></button>
-                    <button type="button" className="nx-auth-btn danger" onClick={() => void onAuthAction(logoutNoxenAccount, "Sesion Noxen cerrada")}><LogOut size={14} /><span>Cerrar sesion</span></button>
+                    <button type="button" className="nx-auth-btn danger" onClick={() => void onAuthAction(logoutNoxenAccount, "Sesión Noxen cerrada")}><LogOut size={14} /><span>Cerrar sesión</span></button>
                   </>
                 )}
               </div>
-              <p className="nx-auth-desc" style={{ fontSize: 11 }}>Proximamente: inicio de sesion con Microsoft y sincronizacion automatica de skin y nombre.</p>
+              <p className="nx-auth-desc" style={{ fontSize: 11 }}>Próximamente: inicio de sesion con Microsoft y sincronizacion automatica de skin y nombre.</p>
             </div>
           )}
         </div>
