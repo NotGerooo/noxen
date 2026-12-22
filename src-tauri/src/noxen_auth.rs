@@ -6,8 +6,8 @@ use tauri::{async_runtime::Mutex, AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 // Solo URL del proyecto y clave publica (anon o publishable). JAMAS uses service_role.
-const DEFAULT_SUPABASE_URL: &str = "";
-const DEFAULT_SUPABASE_ANON_KEY: &str = "";
+const DEFAULT_SUPABASE_URL: &str = "https://nfputzyeyixsnviybwkv.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY: &str = "sb_publishable_cBZ3i3lCaWb7hT4VSxkogA_E4uBcA-s";
 const REDIRECT_URI: &str = "noxen://auth/callback";
 const KEYRING_SERVICE: &str = "com.noxen.launcher.auth";
 const KEYRING_USER: &str = "supabase-session-v1";
