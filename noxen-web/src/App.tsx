@@ -1,15 +1,20 @@
-import { useEffect, useState } from "react";
-import { ArrowUpRight, Ban, Check, Code2, Download, Menu, Music, Package, Palette, ShieldCheck, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Ban, Check, Code2, Download, LogOut, Menu, Music, Package, Palette, Shield, ShieldCheck, SlidersHorizontal, Sparkles, User, X } from "lucide-react";
 import NoxenLogo from "./NoxenLogo";
 import { GitHubMark } from "./components";
 import { FALLBACK_RELEASE, fetchReleases, formatMb, GITHUB_REPO_URL, type NoxenRelease } from "./githubReleases";
 import DownloadPage from "./pages/DownloadPage";
 import VersionsPage from "./pages/VersionsPage";
 import GuidePage from "./pages/GuidePage";
+import type { User as AuthUser } from "@supabase/supabase-js";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { consumeAuthReturnHash, getMyProfile, readAndCleanOAuthParams, signOutAccount, type Profile } from "./lib/accountService";
 import AboutPage from "./pages/AboutPage";
+import AccountPage from "./pages/AccountPage";
+import PrivacyPage from "./pages/PrivacyPage";
 
-type PageId = "inicio" | "descargar" | "versiones" | "guia" | "acerca";
-const VALID_PAGES: PageId[] = ["inicio", "descargar", "versiones", "guia", "acerca"];
+type PageId = "inicio" | "descargar" | "versiones" | "guia" | "acerca" | "cuenta" | "privacidad";
+const VALID_PAGES: PageId[] = ["inicio", "descargar", "versiones", "guia", "acerca", "cuenta", "privacidad"];
 const FEATURES = [
   { icon: SlidersHorizontal, title: "Filtros estilo Modrinth", desc: "Incluye y excluye categorías en Modrinth con lógica AND/!= y navega CurseForge con sus iconos reales." },
   { icon: Music, title: "Música ambient y arranque PS", desc: "Pads C418 espaciales generados con Web Audio API y swell de carga en Cmaj9. Se pausa sola al jugar." },
@@ -98,6 +103,57 @@ export default function App() {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [releases, setReleases] = useState<NoxenRelease[]>([FALLBACK_RELEASE]);
   const [loadingRel, setLoadingRel] = useState(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [accountMenu, setAccountMenu] = useState(false);
+  const [navAvatarBroken, setNavAvatarBroken] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) { setAuthLoading(false); return; }
+    let alive = true;
+    const loadProfile = async (u: AuthUser | null) => {
+      if (!u) { if (alive) { setProfile(null); setNavAvatarBroken(false); } return; }
+      try { const p = await getMyProfile(u); if (alive) { setProfile(p); setNavAvatarBroken(false); } } catch {}
+    };
+    void client.auth.getSession().then(({ data, error }) => {
+      if (!alive) return;
+      const ret = consumeAuthReturnHash();
+      const oauth = readAndCleanOAuthParams(ret);
+      if (oauth.errorMessage) setOauthError(oauth.errorMessage);
+      else if (error) setOauthError(error.message);
+      if (oauth.hadOAuth || ret) setPage(ret === "privacidad" ? "privacidad" : "cuenta");
+      const u = data.session?.user ?? null;
+      setAuthUser(u);
+      void loadProfile(u);
+      setAuthLoading(false);
+    });
+    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      if (!alive) return;
+      const u = session?.user ?? null;
+      setAuthUser(u);
+      void loadProfile(u);
+      setAuthLoading(false);
+    });
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!accountMenu && !mobileMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setAccountMenu(false); setMobileMenu(false); } };
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (accountMenu && accountMenuRef.current && !accountMenuRef.current.contains(target)) setAccountMenu(false);
+      if (mobileMenu && headerRef.current && !headerRef.current.contains(target)) setMobileMenu(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("mousedown", onDown); };
+  }, [accountMenu, mobileMenu]);
 
   useEffect(() => {
     const onHash = () => setPage(parseHash());
@@ -112,7 +168,7 @@ export default function App() {
   }, []);
 
   const navigate = (next: PageId, scrollTarget?: string) => {
-    setPage(next); setMobileMenu(false);
+    setPage(next); setMobileMenu(false); setAccountMenu(false);
     const targetHash = scrollTarget || next;
     if (window.location.hash !== `#${targetHash}`) window.history.pushState(null, "", `#${targetHash}`);
     window.setTimeout(() => {
@@ -132,7 +188,7 @@ export default function App() {
     <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#09090c] text-[#f4f4f5]">
       <div className="nx-cosmic-bg pointer-events-none fixed inset-0 z-0" />
       <div className="nx-grid-lines pointer-events-none fixed inset-0 z-0" />
-      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#09090c]/80 backdrop-blur-xl">
+      <header ref={headerRef} className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#09090c]/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
           <button type="button" onClick={() => navigate("inicio")} className="flex cursor-pointer items-center gap-2.5">
             <NoxenLogo size={26} iconStyle="obsidian" />
@@ -148,6 +204,24 @@ export default function App() {
             <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-zinc-400 transition hover:text-white"><GitHubMark size={15} />GitHub</a>
           </nav>
           <div className="flex items-center gap-2">
+            {authUser ? (
+              <div ref={accountMenuRef} className="relative">
+                <button type="button" onClick={() => setAccountMenu(v => !v)} className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#101014] px-2.5 text-[12.5px] font-medium text-zinc-200 transition hover:border-white/25 hover:text-white" aria-expanded={accountMenu}>
+                  {profile?.avatar_url && !navAvatarBroken ? <img src={profile.avatar_url} alt="" onError={() => setNavAvatarBroken(true)} className="h-5 w-5 rounded-md object-cover" /> : <User size={14} className="text-zinc-400" />}
+                  <span className="hidden max-w-[96px] truncate sm:inline">{profile ? profile.username : "Cuenta"}</span>
+                </button>
+                {accountMenu && (
+                  <div className="absolute right-0 mt-2 w-52 rounded-xl border border-white/10 bg-[#101014] p-1.5 shadow-2xl">
+                    {profile && (<div className="border-b border-white/[0.07] px-3 py-2"><p className="truncate text-[12.5px] font-semibold text-white">{profile.display_name}</p><p className="truncate text-[11px] text-zinc-400">@{profile.username}</p></div>)}
+                    <button type="button" onClick={() => navigate("cuenta")} className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-zinc-200 hover:bg-white/[0.07]"><User size={14} /> Mi cuenta</button>
+                    <button type="button" onClick={() => navigate("privacidad")} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-zinc-200 hover:bg-white/[0.07]"><Shield size={14} /> Privacidad</button>
+                    <button type="button" onClick={() => { setAccountMenu(false); void signOutAccount().catch(() => {}); }} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-[#ef4444] hover:bg-[#ef4444]/10"><LogOut size={14} /> Cerrar sesion</button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button type="button" onClick={() => navigate("cuenta")} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-[#101014] px-3 text-[12.5px] font-medium text-zinc-200 transition hover:border-white/25 hover:text-white"><User size={14} /><span className="hidden sm:inline">Cuenta</span></button>
+            )}
             <button type="button" onClick={() => navigate("descargar")} className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-sky-500 px-4 text-[12.5px] font-semibold text-white shadow-[0_6px_22px_rgba(124,58,237,0.35)] transition hover:brightness-110">
               <Download size={14} />Descargar
             </button>
@@ -163,6 +237,8 @@ export default function App() {
             <button type="button" onClick={() => navigate("versiones")} className="text-left text-[14px] text-zinc-200">Versiones</button>
             <button type="button" onClick={() => navigate("guia")} className="text-left text-[14px] text-zinc-200">Guía y demo</button>
             <button type="button" onClick={() => navigate("acerca")} className="text-left text-[14px] text-zinc-200">Acerca de / Open Source</button>
+            <button type="button" onClick={() => navigate("cuenta")} className="text-left text-[14px] text-zinc-200">Cuenta Noxen</button>
+            <button type="button" onClick={() => navigate("privacidad")} className="text-left text-[14px] text-zinc-200">Privacidad</button>
           </div>
         )}
       </header>
@@ -227,6 +303,8 @@ export default function App() {
         {page === "versiones" && <VersionsPage releases={releases} loading={loadingRel} />}
         {page === "guia" && <GuidePage onGoDownload={() => navigate("descargar")} />}
         {page === "acerca" && <AboutPage onGoDownload={() => navigate("descargar")} onGoVersions={() => navigate("versiones")} />}
+        {page === "cuenta" && <AccountPage user={authUser} profile={profile} authLoading={authLoading} configured={isSupabaseConfigured} oauthError={oauthError} onClearOAuthError={() => setOauthError(null)} onProfileUpdated={p => { setProfile(p); setNavAvatarBroken(false); }} onAccountDeleted={() => { setAuthUser(null); setProfile(null); setAccountMenu(false); navigate("inicio"); }} onOpenPrivacy={() => navigate("privacidad")} />}
+        {page === "privacidad" && <PrivacyPage onGoAccount={() => navigate("cuenta")} onGoHome={() => navigate("inicio")} />}
       </main>
 
       <footer className="relative z-10 border-t border-white/[0.06] bg-[#07070a]/85">
@@ -244,6 +322,8 @@ export default function App() {
             <button type="button" onClick={() => navigate("versiones")} className="cursor-pointer transition hover:text-white">Versiones</button>
             <button type="button" onClick={() => navigate("guia")} className="cursor-pointer transition hover:text-white">Guía</button>
             <button type="button" onClick={() => navigate("acerca")} className="cursor-pointer transition hover:text-white">Acerca de</button>
+            <button type="button" onClick={() => navigate("cuenta")} className="cursor-pointer transition hover:text-white">Cuenta</button>
+            <button type="button" onClick={() => navigate("privacidad")} className="cursor-pointer transition hover:text-white">Privacidad</button>
             <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" className="transition hover:text-white">GitHub</a>
             <a href={`${GITHUB_REPO_URL}/issues`} target="_blank" rel="noreferrer" className="transition hover:text-white">Soporte</a>
           </div>
