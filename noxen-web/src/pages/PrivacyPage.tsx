@@ -12,12 +12,12 @@ export default function PrivacyPage({ onGoAccount, onGoHome }: Props) {
       </div>
       <article className="space-y-6 rounded-2xl border border-white/[0.08] bg-[#101014] p-7 md:p-9">
         <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl border border-[#ef4444]/30 bg-[#ef4444]/10 text-[#ef4444]"><Shield size={18} /></div>
+          <div className="grid h-10 w-10 place-items-center rounded-xl border border-violet-400/35 bg-violet-500/15 text-violet-300"><Shield size={18} /></div>
           <div><h1 className="font-display text-[26px] font-bold text-white">Politica de privacidad</h1><p className="text-[12.5px] text-zinc-400">Noxen Launcher · Ultima actualizacion: diciembre de 2026</p></div>
         </div>
         <section className="space-y-2 text-[13.5px] leading-relaxed text-zinc-300">
           <h2 className="font-display text-[16px] font-semibold text-white">1. Que datos guardamos</h2>
-          <p className="text-zinc-400">Al iniciar sesion con Google guardamos tu identificador de usuario, correo electronico, nombre visible, nombre de usuario unico y, si decides subir uno, tu icono de perfil en formato PNG o JPG (maximo 512 KB).</p>
+          <p className="text-zinc-400">Al registrarte con correo o iniciar sesion con Google guardamos tu identificador de usuario, correo electronico, nombre visible, nombre de usuario unico y, si decides subir uno, tu icono de perfil en formato PNG o JPG (maximo 512 KB).</p>
         </section>
         <section className="space-y-2 text-[13.5px] leading-relaxed text-zinc-300">
           <h2 className="font-display text-[16px] font-semibold text-white">2. Para que usamos tus datos</h2>
@@ -29,7 +29,7 @@ export default function PrivacyPage({ onGoAccount, onGoHome }: Props) {
         </section>
         <section className="space-y-2 text-[13.5px] leading-relaxed text-zinc-300">
           <h2 className="font-display text-[16px] font-semibold text-white">4. Borrado de cuenta y contacto</h2>
-          <p className="text-zinc-400">Puedes editar tu perfil, quitar tu icono o borrar permanentemente tu cuenta desde la pagina <strong className="text-zinc-200">Mi cuenta</strong>. Al borrarla se eliminan tus archivos de icono, tu perfil y tu acceso. Para dudas o solicitudes adicionales abre un issue en <a href={`${GITHUB_REPO_URL}/issues`} target="_blank" rel="noreferrer" className="text-[#ef4444] underline underline-offset-2 hover:text-red-300">GitHub</a>.</p>
+          <p className="text-zinc-400">Puedes editar tu perfil, quitar tu icono o borrar permanentemente tu cuenta desde la pagina <strong className="text-zinc-200">Mi cuenta</strong>. Al borrarla se eliminan tus archivos de icono, tu perfil y tu acceso. Para dudas o solicitudes adicionales abre un issue en <a href={`${GITHUB_REPO_URL}/issues`} target="_blank" rel="noreferrer" className="text-violet-300 underline underline-offset-2 hover:text-sky-300">GitHub</a>.</p>
         </section>
       </article>
     </div>

@@ -206,16 +206,16 @@ export default function App() {
           <div className="flex items-center gap-2">
             {authUser ? (
               <div ref={accountMenuRef} className="relative">
-                <button type="button" onClick={() => setAccountMenu(v => !v)} className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#101014] px-2.5 text-[12.5px] font-medium text-zinc-200 transition hover:border-white/25 hover:text-white" aria-expanded={accountMenu}>
+                <button type="button" onClick={() => setAccountMenu(v => !v)} className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border bg-[#101014] px-2.5 text-[12.5px] font-medium text-zinc-200 transition hover:border-violet-400/45 hover:text-white ${profile?.role === "admin" ? "border-violet-400/35" : "border-white/10"}`} aria-expanded={accountMenu}>
                   {profile?.avatar_url && !navAvatarBroken ? <img src={profile.avatar_url} alt="" onError={() => setNavAvatarBroken(true)} className="h-5 w-5 rounded-md object-cover" /> : <User size={14} className="text-zinc-400" />}
                   <span className="hidden max-w-[96px] truncate sm:inline">{profile ? profile.username : "Cuenta"}</span>
                 </button>
                 {accountMenu && (
                   <div className="absolute right-0 mt-2 w-52 rounded-xl border border-white/10 bg-[#101014] p-1.5 shadow-2xl">
-                    {profile && (<div className="border-b border-white/[0.07] px-3 py-2"><p className="truncate text-[12.5px] font-semibold text-white">{profile.display_name}</p><p className="truncate text-[11px] text-zinc-400">@{profile.username}</p></div>)}
+                    {profile && (<div className="border-b border-white/[0.07] px-3 py-2"><div className="flex items-center gap-1.5"><p className="truncate text-[12.5px] font-semibold text-white">{profile.display_name}</p>{profile.role === "admin" && <span className="shrink-0 rounded-full border border-violet-400/40 bg-violet-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-violet-200">Admin</span>}</div><p className="truncate text-[11px] text-zinc-400">@{profile.username}</p></div>)}
                     <button type="button" onClick={() => navigate("cuenta")} className="mt-1 flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-zinc-200 hover:bg-white/[0.07]"><User size={14} /> Mi cuenta</button>
                     <button type="button" onClick={() => navigate("privacidad")} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-zinc-200 hover:bg-white/[0.07]"><Shield size={14} /> Privacidad</button>
-                    <button type="button" onClick={() => { setAccountMenu(false); void signOutAccount().catch(() => {}); }} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-[#ef4444] hover:bg-[#ef4444]/10"><LogOut size={14} /> Cerrar sesion</button>
+                    <button type="button" onClick={() => { setAccountMenu(false); void signOutAccount().catch(() => {}); }} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-zinc-300 hover:bg-rose-500/10 hover:text-rose-200"><LogOut size={14} /> Cerrar sesion</button>
                   </div>
                 )}
               </div>

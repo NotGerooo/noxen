@@ -15,6 +15,7 @@ export interface Profile {
   avatar_path: string | null;
   created_at: string;
   updated_at: string;
+  role: "user" | "admin";
 }
 
 export interface ProfileUpdateInput {
@@ -41,6 +42,25 @@ export function validateDisplayName(raw: string): string | null {
   return null;
 }
 
+export interface SignUpInput {
+  email: string;
+  password: string;
+  username: string;
+  display_name: string;
+}
+
+export function validateEmail(raw: string): string | null {
+  const v = raw.trim();
+  if (!v || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return "Ingresa un correo electronico valido.";
+  return null;
+}
+
+export function validatePassword(raw: string): string | null {
+  if (raw.length < 8) return "La contrasena debe tener al menos 8 caracteres.";
+  if (raw.length > 128) return "La contrasena es demasiado larga.";
+  return null;
+}
+
 export function validateAvatarFile(file: File): string | null {
   if (!ALLOWED_MIME.has(file.type)) {
     return "Formato no valido. Usa una imagen PNG o JPG.";
@@ -54,6 +74,11 @@ export function validateAvatarFile(file: File): string | null {
 export function formatAuthError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err ?? "");
   const lower = msg.toLowerCase();
+  if (lower.includes("invalid login credentials")) return "Correo o contrasena incorrectos.";
+  if (lower.includes("already registered") || lower.includes("already been registered")) return "Ya existe una cuenta con ese correo.";
+  if (lower.includes("email not confirmed")) return "Confirma tu correo antes de iniciar sesion.";
+  if (lower.includes("password should be at least")) return "La contrasena debe tener al menos 8 caracteres.";
+  if (lower.includes("rate limit")) return "Demasiados intentos. Espera un momento e intentalo de nuevo.";
   if (lower.includes("profiles_username_lower_uidx") || lower.includes("duplicate key")) {
     return "Ese nombre de usuario ya esta en uso. Prueba otro.";
   }
@@ -104,6 +129,38 @@ export async function signInWithGoogle(returnPage = "cuenta"): Promise<void> {
     options: { redirectTo: `${window.location.origin}/` }
   });
   if (error) throw error;
+}
+
+export async function signInWithEmail(email: string, password: string): Promise<void> {
+  const eErr = validateEmail(email);
+  if (eErr) throw new Error(eErr);
+  if (!password) throw new Error("Ingresa tu contrasena.");
+  const client = requireSupabase();
+  const { error } = await client.auth.signInWithPassword({ email: email.trim(), password });
+  if (error) throw error;
+}
+
+export async function signUpWithEmail(input: SignUpInput): Promise<{ hasSession: boolean }> {
+  const eErr = validateEmail(input.email);
+  if (eErr) throw new Error(eErr);
+  const pErr = validatePassword(input.password);
+  if (pErr) throw new Error(pErr);
+  const uErr = validateUsername(input.username);
+  if (uErr) throw new Error(uErr);
+  const dErr = validateDisplayName(input.display_name);
+  if (dErr) throw new Error(dErr);
+  const available = await checkUsernameAvailable(input.username);
+  if (!available) throw new Error("Ese nombre de usuario ya esta en uso. Prueba otro.");
+  const client = requireSupabase();
+  const cleanUser = input.username.trim();
+  const cleanDisplay = input.display_name.trim();
+  const { data, error } = await client.auth.signUp({
+    email: input.email.trim(),
+    password: input.password,
+    options: { data: { username: cleanUser, display_name: cleanDisplay, full_name: cleanDisplay } }
+  });
+  if (error) throw error;
+  return { hasSession: Boolean(data.session) };
 }
 
 export async function signOutAccount(): Promise<void> {
