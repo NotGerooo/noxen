@@ -7,6 +7,7 @@ mod noxen_pack;
 mod launch;
 mod content;
 mod system;
+mod noxen_auth;
 
 use tauri::AppHandle;
 use utils::show_main_window;
@@ -33,8 +34,22 @@ pub fn run() {
         .unwrap_or_else(|_| reqwest::Client::new());
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            for arg in argv {
+                if arg.to_ascii_lowercase().starts_with("noxen://") {
+                    let h = app.clone();
+                    let url = arg.clone();
+                    tauri::async_runtime::spawn(async move {
+                        noxen_auth::handle_deep_link_url(&h, &url).await;
+                    });
+                }
+            }
+            show_main_window(app);
+        }))
         .manage(http_client)
+        .manage(noxen_auth::NoxenAuthState::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             use tauri::{
                 menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -71,6 +86,33 @@ pub fn run() {
                 }
             }
             let _tray = tray_builder.build(app)?;
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let _ = app.deep_link().register_all();
+                let dl_handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    for u in event.urls() {
+                        let s = u.to_string();
+                        if s.to_ascii_lowercase().starts_with("noxen://") {
+                            let h = dl_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                noxen_auth::handle_deep_link_url(&h, &s).await;
+                            });
+                        }
+                    }
+                    show_main_window(&dl_handle);
+                });
+                for arg in std::env::args().skip(1) {
+                    if arg.to_ascii_lowercase().starts_with("noxen://") {
+                        let h = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            noxen_auth::handle_deep_link_url(&h, &arg).await;
+                        });
+                    }
+                }
+            }
+            noxen_auth::spawn_session_bootstrap_and_refresh_loop(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -155,6 +197,11 @@ pub fn run() {
             system::collect_diagnostic_report,
             system::copy_text_to_clipboard,
             system::sync_windows_app_icons,
+            noxen_auth::noxen_auth_get_state,
+            noxen_auth::noxen_auth_start_login,
+            noxen_auth::noxen_auth_cancel_login,
+            noxen_auth::noxen_auth_refresh,
+            noxen_auth::noxen_auth_logout,
             take_install_prefs
         ])
         .run(tauri::generate_context!())

@@ -48,6 +48,8 @@ import { ambientMusic } from "./ambientMusic";
 import { APP_VERSION } from "./appVersion";
 import { applyPendingSkin } from "./installPrefs";
 import "./sk-ultrawide.css";
+import NoxenAccountMenu from "./NoxenAccountMenu";
+import "./noxen-auth.css";
 
 type Page = "Home" | "Instancias" | "Mods" | "Skins";
 
@@ -815,6 +817,7 @@ function App() {
           >
             <Bug size={14} />
           </button>
+          <NoxenAccountMenu onToast={msg => setToast(msg)} />
           <button className="sk-header-btn" onClick={() => { setInstanceBrowser(null); setSkinsInitialTab("accounts"); setPage("Skins"); }}>
             <Heart size={13} />
             <span>{username || "Player"}</span>

@@ -15,6 +15,7 @@ const EXE_NAME: &str = "noxen.exe";
 const UNINSTALL_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Noxen";
 const APP_PATHS_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths\noxen.exe";
 const RUN_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const DEEP_LINK_REG_PATH: &str = r"Software\Classes\noxen";
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallOptions { #[serde(default)] pub autostart: bool, #[serde(default)] pub prefs: serde_json::Value }
@@ -187,6 +188,18 @@ fn register_program_in_windows(install_dir: &Path, total_bytes: u64) -> Result<(
         let _ = app_paths_key.set_value("Path", &install_dir.display().to_string());
     }
 
+    // 3. Registro del protocolo noxen:// para regreso OAuth PKCE
+    if let Ok((proto_key, _)) = hkcu.create_subkey(DEEP_LINK_REG_PATH) {
+        let _ = proto_key.set_value("", &format!("URL:{APP_NAME} Protocol"));
+        let _ = proto_key.set_value("URL Protocol", &"");
+        if let Ok((icon_key, _)) = proto_key.create_subkey("DefaultIcon") {
+            let _ = icon_key.set_value("", &format!("\"{}\",0", exe_path.display()));
+        }
+        if let Ok((cmd_key, _)) = proto_key.create_subkey(r"shell\open\command") {
+            let _ = cmd_key.set_value("", &format!("\"{}\" \"%1\"", exe_path.display()));
+        }
+    }
+
     Ok(())
 }
 
@@ -203,6 +216,7 @@ fn unregister_program_in_windows() {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let _ = hkcu.delete_subkey_all(UNINSTALL_REG_PATH);
     let _ = hkcu.delete_subkey_all(APP_PATHS_REG_PATH);
+    let _ = hkcu.delete_subkey_all(DEEP_LINK_REG_PATH);
 }
 
 #[cfg(not(windows))]

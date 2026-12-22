@@ -25,6 +25,13 @@
       "csp": null, "assetProtocol": { "enable": true, "scope": ["$APPDATA/**"] }
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["noxen"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
