@@ -1899,6 +1899,48 @@ pub(crate) fn write_dir_to_zip(
     Ok(())
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct AllScreenshotItem { pub instance_id: String, pub instance_name: String, pub name: String, pub path: String, pub modified_secs: u64 }
+
+#[tauri::command]
+pub fn list_all_screenshots(app: AppHandle) -> Result<Vec<AllScreenshotItem>, String> {
+    let list = load_instances(app.clone())?;
+    let mut out = Vec::new();
+    for inst in list {
+        for s in list_instance_screenshots(inst.id.clone(), app.clone()).unwrap_or_default() {
+            out.push(AllScreenshotItem { instance_id: inst.id.clone(), instance_name: inst.name.clone(), name: s.name, path: s.path, modified_secs: s.modified_secs });
+        }
+    }
+    out.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs));
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn read_screenshot_data_url(path: String, app: AppHandle) -> Result<String, String> {
+    use base64::Engine as _;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let mc_canon = fs::canonicalize(root.join(".minecraft")).map_err(|_| "Carpeta de Minecraft no disponible.".to_string())?;
+    let tgt = fs::canonicalize(PathBuf::from(&path)).map_err(|_| "Captura no encontrada.".to_string())?;
+    if !tgt.starts_with(&mc_canon) || !tgt.is_file() { return Err("Ruta de captura no permitida.".into()); }
+    let in_shots = tgt.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).map(|s| s.eq_ignore_ascii_case("screenshots")).unwrap_or(false);
+    if !in_shots { return Err("Solo se permiten archivos dentro de screenshots/.".into()); }
+    let ext = tgt.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() { "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", _ => return Err("Formato de imagen no soportado.".into()) };
+    let meta = fs::metadata(&tgt).map_err(|e| e.to_string())?;
+    if meta.len() == 0 || meta.len() > 15_000_000 { return Err("Tamaño de captura no válido.".into()); }
+    let bytes = fs::read(&tgt).map_err(|e| e.to_string())?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
+
+pub(crate) fn create_shared_instance_dir(app: &AppHandle, name: &str) -> Result<(String, PathBuf), String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let minecraft = root.join(".minecraft");
+    let folder_name = unique_folder_name(&minecraft, name, None);
+    let game_dir = minecraft.join("instances").join(&folder_name);
+    fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
+    Ok((folder_name, game_dir))
+}
+
 #[tauri::command]
 pub async fn export_instance_noxen(
     instance_id: String,
@@ -2015,10 +2057,8 @@ pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer.exe")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("No se pudo abrir el explorador: {e}"))?;
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer.exe").arg(&target).creation_flags(0x08000000).spawn().map_err(|e| format!("No se pudo abrir el explorador: {e}"))?;
     }
     #[cfg(target_os = "macos")]
     {

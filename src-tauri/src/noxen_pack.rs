@@ -42,34 +42,29 @@ struct ScannedLocalFile {
     enabled: bool,
 }
 
-fn is_safe_rel_path(rel: &str) -> bool {
-    if rel.is_empty() || rel.contains(":") || rel.starts_with("/") || rel.starts_with("\\") {
-        return false;
+pub(crate) fn is_safe_rel_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.len() > 240 || rel.contains(':') || rel.starts_with('/') || rel.starts_with('\\') || rel.contains('\0') { return false; }
+    let low = rel.to_ascii_lowercase();
+    if low.contains("%2e") || low.contains("%2f") || low.contains("%5c") || rel.chars().any(|c| c.is_control()) { return false; }
+    let norm = rel.replace('\\', "/");
+    if norm.contains("..") || norm.contains("//") || norm.ends_with('/') { return false; }
+    for seg in norm.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.ends_with('.') || seg.ends_with(' ') { return false; }
+        let stem = seg.split('.').next().unwrap_or("").to_ascii_uppercase();
+        if matches!(stem.as_str(), "CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9") { return false; }
     }
-    let norm = rel.replace("\\", "/");
     let p = Path::new(&norm);
-    if p.is_absolute() {
-        return false;
-    }
-    p.components().all(|c| matches!(c, Component::Normal(_)))
+    !p.is_absolute() && p.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn is_allowed_download_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split("/").next().unwrap_or("");
-    if authority.is_empty() || authority.contains("@") {
-        return false;
-    }
-    let host = authority.split(":").next().unwrap_or("").to_ascii_lowercase();
-    host == "cdn.modrinth.com"
-        || host.ends_with(".modrinth.com")
-        || host == "edge.forgecdn.net"
-        || host == "mediafilez.forgecdn.net"
-        || host == "media.forgecdn.net"
-        || host.ends_with(".forgecdn.net")
-        || host.ends_with(".curseforge.com")
+pub(crate) fn is_allowed_download_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false; };
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains(':') { return false; }
+    let host = authority.to_ascii_lowercase();
+    host == "cdn.modrinth.com" || host.ends_with(".modrinth.com")
+        || host == "edge.forgecdn.net" || host == "mediafilez.forgecdn.net" || host == "media.forgecdn.net"
+        || host.ends_with(".forgecdn.net") || host.ends_with(".curseforge.com")
 }
 
 fn compute_sha1_and_size(path: &Path) -> Result<(String, u64), String> {
@@ -285,27 +280,10 @@ fn write_subdir_recursive(
     Ok(())
 }
 
-pub(crate) async fn export_instance_noxen_v2(
-    inst: Instance,
-    game_dir: PathBuf,
-    output_path: String,
-    final_name: String,
-    final_preset: Option<String>,
-    include_saves: bool,
-    include_screenshots: bool,
-    custom_icon_data_url: Option<String>,
-    content_metadata: Option<serde_json::Value>,
-    modpack_meta: Option<serde_json::Value>,
-    full_mode: bool,
-    api_key: Option<String>,
-    app: AppHandle,
-) -> Result<String, String> {
+async fn resolve_noxen_v2_files(game_dir: &Path, content_metadata: Option<serde_json::Value>, full_mode: bool, api_key: Option<String>, app: &AppHandle) -> Result<(Vec<NoxenPackFile>, Vec<ScannedLocalFile>), String> {
     let client = app.state::<reqwest::Client>().inner().clone();
-    let scan_dir = game_dir.clone();
-    let scanned = tokio::task::spawn_blocking(move || scan_content_dirs(&scan_dir))
-        .await
-        .map_err(|e| e.to_string())?;
-
+    let scan_dir = game_dir.to_path_buf();
+    let scanned = tokio::task::spawn_blocking(move || scan_content_dirs(&scan_dir)).await.map_err(|e| e.to_string())?;
     let mut manifest_files: Vec<NoxenPackFile> = Vec::new();
     let mut bundled_files: Vec<ScannedLocalFile> = Vec::new();
 
@@ -460,6 +438,71 @@ pub(crate) async fn export_instance_noxen_v2(
         }
     }
 
+    Ok((manifest_files, bundled_files))
+}
+
+fn try_fast_manifest_from_meta(game_dir: &Path, content_metadata: &Option<serde_json::Value>) -> Option<Vec<NoxenPackFile>> {
+    let arr = content_metadata.as_ref()?.as_array()?;
+    let mut meta_map: HashMap<String, (String, String, String, String)> = HashMap::new();
+    for it in arr {
+        let src = it["source"].as_str().unwrap_or("").to_ascii_lowercase();
+        if src != "modrinth" && src != "curseforge" { continue; }
+        let pid = if src == "curseforge" { json_id_str(&it["curseforgeId"]).or_else(|| json_id_str(&it["projectId"])) } else { json_id_str(&it["projectId"]) };
+        let fid = json_id_str(&it["versionId"]);
+        let sha = it["sha1"].as_str().unwrap_or("").to_ascii_lowercase();
+        let fname = it["fileName"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+        if let (Some(pid), Some(fid)) = (pid, fid) {
+            let ids_ok = if src == "curseforge" { (1..=16).contains(&pid.len()) && (1..=16).contains(&fid.len()) && pid.bytes().all(|b| b.is_ascii_digit()) && fid.bytes().all(|b| b.is_ascii_digit()) } else { (1..=64).contains(&pid.len()) && (1..=64).contains(&fid.len()) && pid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_'|'-')) && fid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_'|'-')) };
+            if ids_ok && !fname.is_empty() && (sha.is_empty() || (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))) {
+                let base = fname.rsplit(['/', '\\']).next().unwrap_or(&fname);
+                let clean_fn = base.strip_suffix(".disabled").unwrap_or(base).to_string();
+                meta_map.insert(clean_fn, (src, pid, fid, sha));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (dir_name, file_type) in [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")] {
+        let dir = game_dir.join(dir_name);
+        let Ok(entries) = fs::read_dir(&dir) else { continue; };
+        for entry in entries.flatten() {
+            let p = entry.path(); if !p.is_file() { continue; }
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname.starts_with('.') { continue; }
+            let low = fname.to_ascii_lowercase();
+            let enabled = !low.ends_with(".disabled");
+            let clean_name = if enabled { fname.clone() } else { fname[..fname.len() - ".disabled".len()].to_string() };
+            let key = clean_name.to_ascii_lowercase();
+            let Some((source, project_id, file_id, sha1)) = meta_map.get(&key) else { return None; };
+            let clean_rel = format!("{dir_name}/{clean_name}");
+            if !is_safe_rel_path(&clean_rel) { continue; }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            out.push(NoxenPackFile { path: clean_rel, file_type: file_type.into(), source: source.clone(), project_id: project_id.clone(), file_id: file_id.clone(), sha1: sha1.clone(), size, enabled });
+        }
+    }
+    Some(out)
+}
+
+pub(crate) async fn build_shared_manifest_v2(inst: &Instance, game_dir: &Path, content_metadata: Option<serde_json::Value>, modpack_meta: Option<serde_json::Value>, api_key: Option<String>, app: &AppHandle) -> Result<(serde_json::Value, usize, usize), String> {
+    let (manifest_files, unlinked_count) = if let Some(fast) = try_fast_manifest_from_meta(game_dir, &content_metadata) {
+        (fast, 0usize)
+    } else {
+        let (mf, unl) = resolve_noxen_v2_files(game_dir, content_metadata, false, api_key, app).await?;
+        (mf, unl.len())
+    };
+    let linked_mods = manifest_files.iter().filter(|f| f.file_type == "mod").count();
+    let loader_version = detect_loader_version(game_dir, &modpack_meta);
+    let mut manifest = serde_json::json!({ "format": "noxen-instance", "format_version": 2, "name": inst.name.trim(), "version": inst.version.trim(), "loader": inst.loader.trim(), "icon_preset": inst.icon_preset, "files": manifest_files, "exported_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) });
+    if let Some(lv) = loader_version { manifest["loader_version"] = serde_json::Value::String(lv); }
+    Ok((manifest, linked_mods, unlinked_count))
+}
+
+pub(crate) async fn export_instance_noxen_v2(
+    inst: Instance, game_dir: PathBuf, output_path: String, final_name: String, final_preset: Option<String>,
+    include_saves: bool, include_screenshots: bool, custom_icon_data_url: Option<String>,
+    content_metadata: Option<serde_json::Value>, modpack_meta: Option<serde_json::Value>,
+    full_mode: bool, api_key: Option<String>, app: AppHandle,
+) -> Result<String, String> {
+    let (manifest_files, bundled_files) = resolve_noxen_v2_files(&game_dir, content_metadata, full_mode, api_key, &app).await?;
     let linked_count = manifest_files.len();
     let bundled_count = bundled_files.len();
     let bundled_bytes: u64 = bundled_files.iter().map(|b| b.size).sum();
@@ -614,6 +657,9 @@ async fn download_one_verified(client: reqwest::Client, spec: DownloadTaskSpec) 
                 continue;
             }
         };
+        if resp.status().is_redirection() || !is_allowed_download_url(resp.url().as_str()) {
+            return Err(ImportFailedItem { name: spec.display_name, path: spec.file.path, reason: "Redirección bloqueada por política de seguridad".into() });
+        }
         if !resp.status().is_success() {
             last_err = format!("HTTP {}", resp.status().as_u16());
             continue;
@@ -671,19 +717,14 @@ async fn download_one_verified(client: reqwest::Client, spec: DownloadTaskSpec) 
     })
 }
 
-pub(crate) async fn import_noxen_v2(
-    archive_src: &Path,
-    game_directory: &Path,
-    meta: &serde_json::Value,
-    api_key: &Option<String>,
-    app: &AppHandle,
-) -> Result<NoxenV2ImportResult, String> {
+pub(crate) async fn import_noxen_v2(archive_src: &Path, game_directory: &Path, meta: &serde_json::Value, api_key: &Option<String>, app: &AppHandle) -> Result<NoxenV2ImportResult, String> {
     let src_owned = archive_src.to_path_buf();
     let dst_owned = game_directory.to_path_buf();
-    tokio::task::spawn_blocking(move || extract_v2_overrides(&src_owned, &dst_owned))
-        .await
-        .map_err(|e| e.to_string())??;
+    tokio::task::spawn_blocking(move || extract_v2_overrides(&src_owned, &dst_owned)).await.map_err(|e| e.to_string())??;
+    import_noxen_v2_manifest_only(game_directory, meta, api_key, app).await
+}
 
+pub(crate) async fn import_noxen_v2_manifest_only(game_directory: &Path, meta: &serde_json::Value, api_key: &Option<String>, app: &AppHandle) -> Result<NoxenV2ImportResult, String> {
     let mut failed_files: Vec<ImportFailedItem> = Vec::new();
     let mut manual_downloads: Vec<ImportManualItem> = Vec::new();
     let mut content_items: Vec<serde_json::Value> = Vec::new();
@@ -928,6 +969,11 @@ pub(crate) async fn import_noxen_v2(
 
     let total = tasks.len();
     if total > 0 {
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| { if attempt.previous().len() > 5 || !is_allowed_download_url(attempt.url().as_str()) { attempt.stop() } else { attempt.follow() } }))
+            .build().unwrap_or_else(|_| client.clone());
         let concurrency = load_launcher_settings(app.clone())
             .map(|s| s.concurrent_downloads.clamp(1, 24) as usize)
             .unwrap_or(8);

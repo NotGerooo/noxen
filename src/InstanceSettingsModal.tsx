@@ -201,6 +201,10 @@ export default function InstanceSettingsModal({
                       <div className="sk-setting-copy"><strong>Exportar instancia (.noxen)</strong><span>Empaqueta mods, configs, icono y mundos en un archivo .noxen</span></div>
                     </button>
                   )}
+                  <button type="button" className="sk-action-row-btn" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent("noxen-open-publish", { detail: { inst: instance, existing: null } })); }}>
+                    <div className="sk-action-badge" style={{ background: "rgba(var(--nx-accent-rgb), 0.16)", color: "var(--nx-accent)", border: "1px solid var(--nx-accent-border)" }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98" /><path d="m15.41 6.51-6.82 3.98" /></svg></div>
+                    <div className="sk-setting-copy"><strong>Publicar / compartir instancia</strong><span>Sube solo el manifiesto ligero (máx. 100 KB) para amigos o por código</span></div>
+                  </button>
                   <button type="button" className="sk-action-row-btn" onClick={() => { onDelete(instance); onClose(); }}>
                     <div className="sk-action-badge danger"><Trash2 size={18} /></div>
                     <div className="sk-setting-copy"><strong>Eliminar instancia</strong><span>Eliminar permanentemente esta instancia y sus archivos</span></div>

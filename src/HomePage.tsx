@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Archive, ChevronRight, Clock, Download, User } from "lucide-react";
+import { Archive, ChevronRight, Clock, Download, Plus, User, Users } from "lucide-react";
 import { getPresetMeta, hydrateCustomIconsFromDisk, loadCustomIcons } from "./instanceIcons";
+import { getNoxenAuthState, startNoxenLogin, subscribeNoxenAuth } from "./noxenAuth";
+import { socialGetOverview, socialGetUnreadCounts, type FriendItem } from "./noxenSocial";
+import { openFriendChat } from "./FriendChatModal";
+import { computeSocialAccentFg } from "./PublishInstanceModal";
 
-type Page = "Home" | "Instancias" | "Mods" | "Ajustes";
+type Page = "Home" | "Instancias" | "Mods" | "Ajustes" | "Amigos";
 
 interface InstanceSummary {
   id: string;
@@ -125,6 +129,27 @@ export default function HomePage({
   const [paused, setPaused] = useState(false);
   const weekDays = useMemo(() => getLast7Days(), []);
   const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
+  const [signedIn, setSignedIn] = useState(false);
+  const [friends, setFriends] = useState<FriendItem[]>([]);
+  const [unread, setUnread] = useState<Record<string, number>>({});
+  const [accentFg, setAccentFg] = useState("#ffffff");
+  useEffect(() => {
+    let active = true; let unsub: (() => void) | null = null;
+    const refresh = () => {
+      void Promise.all([socialGetOverview(), socialGetUnreadCounts().catch(() => [])]).then(([ov, uc]) => {
+        if (!active) return; setFriends(ov.friends);
+        const m: Record<string, number> = {}; for (const x of uc) m[x.sender_id] = x.unread_count; setUnread(m);
+      }).catch(() => {});
+    };
+    const syncAuth = (st: string, hasProf: boolean) => { const okA = st === "authenticated" && hasProf; if (active) { setSignedIn(okA); if (okA) refresh(); else { setFriends([]); setUnread({}); } } };
+    void getNoxenAuthState().then(s => syncAuth(s.status, Boolean(s.profile))).catch(() => {});
+    void subscribeNoxenAuth(s => syncAuth(s.status, Boolean(s.profile))).then(fn => { if (active) unsub = fn; else fn(); }).catch(() => {});
+    const onCfg = () => setAccentFg(computeSocialAccentFg()); onCfg();
+    const onRef = () => { if (signedIn) refresh(); };
+    window.addEventListener("noxen-settings-updated", onCfg); window.addEventListener("noxen-social-updated", onRef); window.addEventListener("noxen-unread-updated", onRef);
+    const tm = window.setInterval(() => { if (signedIn) refresh(); }, 12000);
+    return () => { active = false; if (unsub) unsub(); window.clearInterval(tm); window.removeEventListener("noxen-settings-updated", onCfg); window.removeEventListener("noxen-social-updated", onRef); window.removeEventListener("noxen-unread-updated", onRef); };
+  }, [signedIn]);
   useEffect(() => {
     setCustomIcons(loadCustomIcons());
     const syncIcons = () => setCustomIcons(loadCustomIcons());
@@ -217,8 +242,9 @@ export default function HomePage({
 
   const dotCount = Math.min(6, totalPages);
 
+  const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
   return (
-    <div className="sk-home">
+    <div className="sk-home nx-home-compact" style={{ ["--nx-social-accent-fg" as string]: accentFg }}>
       <div className="sk-home-header">
         <div>
           <h1>{greeting.title}</h1>
@@ -232,6 +258,32 @@ export default function HomePage({
             <span>Explorar tus instancias</span>
           </div>
         </button>
+      </div>
+
+      <div className="nx-home-friends-bar">
+        <span className="nx-hf-label"><Users size={15} /><span>Amigos{totalUnread > 0 ? ` (${totalUnread})` : ""}</span></span>
+        <span className="nx-hf-sep" />
+        {!signedIn ? (
+          <><span className="nx-hf-hint" style={{ flex: 1 }}>Inicia sesión con tu cuenta Noxen para ver amigos y mensajes.</span><button type="button" className="nx-soc-btn primary" style={{ height: 30 }} onClick={() => void startNoxenLogin().catch(() => {})}>Iniciar sesión</button></>
+        ) : (
+          <>
+            <div className="nx-hf-strip">
+              {friends.map(f => {
+                const cnt = unread[f.user_id] ?? 0;
+                const hasImg = typeof f.avatar_url === "string" && f.avatar_url.startsWith("https://");
+                return (
+                  <button key={f.user_id} type="button" className="nx-hf-avatar-btn" title={`${f.display_name} (@${f.username}) - abrir chat`} onClick={() => openFriendChat({ user_id: f.user_id, username: f.username, display_name: f.display_name, avatar_url: f.avatar_url })}>
+                    {hasImg ? <img src={f.avatar_url ?? ""} alt={f.display_name} referrerPolicy="no-referrer" /> : <span>{(f.display_name.trim().charAt(0) || "N").toUpperCase()}</span>}
+                    {cnt > 0 && <span className="nx-hf-dot">{cnt > 9 ? "9+" : cnt}</span>}
+                  </button>
+                );
+              })}
+              <button type="button" className="nx-hf-avatar-btn nx-hf-plus" title="Añadir o ver amigos" onClick={() => onNavigate("Amigos")}><Plus size={15} /></button>
+              {friends.length === 0 && <span className="nx-hf-hint">Agrega amigos para chatear y compartir instancias</span>}
+            </div>
+            <button type="button" className="nx-soc-btn" style={{ height: 30 }} onClick={() => onNavigate("Amigos")}>Ver todos</button>
+          </>
+        )}
       </div>
 
       <section

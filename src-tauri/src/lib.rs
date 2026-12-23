@@ -8,6 +8,7 @@ mod launch;
 mod content;
 mod system;
 mod noxen_auth;
+mod noxen_social;
 mod ms_auth;
 
 use tauri::AppHandle;
@@ -213,6 +214,34 @@ pub fn run() {
             ms_auth::ms_auth_refresh,
             ms_auth::ms_auth_logout,
             ms_auth::ms_apply_web_skin,
+            noxen_social::social_search_user,
+            noxen_social::social_get_overview,
+            noxen_social::social_send_friend_request,
+            noxen_social::social_accept_friend_request,
+            noxen_social::social_delete_friendship,
+            noxen_social::social_block_user,
+            noxen_social::social_unblock_user,
+            noxen_social::social_list_my_shared,
+            noxen_social::social_publish_instance,
+            noxen_social::social_update_shared_visibility,
+            noxen_social::social_delete_shared_instance,
+            noxen_social::social_get_friend_profile,
+            noxen_social::social_lookup_by_code,
+            noxen_social::social_install_shared_instance,
+            noxen_social::social_get_share_settings,
+            noxen_social::social_set_global_visibility,
+            noxen_social::social_sync_all_instances,
+            noxen_social::social_get_unread_counts,
+            noxen_social::social_list_messages,
+            noxen_social::social_send_message,
+            noxen_social::social_mark_messages_read,
+            noxen_social::social_delete_message,
+            noxen_social::social_send_instance_message,
+            noxen_social::social_send_screenshot_message,
+            noxen_social::social_sign_chat_image,
+            noxen_social::social_get_shared_instance_details,
+            instances::list_all_screenshots,
+            instances::read_screenshot_data_url,
             take_install_prefs
         ])
         .run(tauri::generate_context!())

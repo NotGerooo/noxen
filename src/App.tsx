@@ -18,6 +18,8 @@ import {
   Shirt,
   Package,
   Square,
+  Camera,
+  Users,
   Volume2,
   VolumeX,
   X
@@ -52,8 +54,15 @@ import { applyPendingSkin } from "./installPrefs";
 import "./sk-ultrawide.css";
 import NoxenAccountMenu from "./NoxenAccountMenu";
 import "./noxen-auth.css";
+import FriendsPage from "./FriendsPage";
+import { GlobalPublishHost } from "./PublishInstanceModal";
+import { GlobalChatHost } from "./FriendChatModal";
+import ScreenshotsPage from "./ScreenshotsPage";
+import { GlobalSharedDetailHost } from "./SharedInstanceDetailModal";
+import SocialNotifier, { AmigosRailBadge, AutoShareSync } from "./SocialNotifier";
+import "./noxen-social.css";
 
-type Page = "Home" | "Instancias" | "Mods" | "Skins";
+type Page = "Home" | "Instancias" | "Mods" | "Skins" | "Amigos" | "Capturas";
 
 interface InstanceSummary {
   id: string;
@@ -949,6 +958,22 @@ function App() {
             >
               <Archive size={19} strokeWidth={1.7} />
             </button>
+            <button
+              className={`sk-rail-item ${page === "Amigos" ? "active" : ""}`}
+              style={{ position: "relative" }}
+              data-tooltip="Amigos"
+              onClick={() => { setInstanceBrowser(null); setPage("Amigos"); }}
+            >
+              <Users size={19} strokeWidth={1.7} />
+              <AmigosRailBadge />
+            </button>
+            <button
+              className={`sk-rail-item ${page === "Capturas" ? "active" : ""}`}
+              data-tooltip="Capturas"
+              onClick={() => { setInstanceBrowser(null); setPage("Capturas"); }}
+            >
+              <Camera size={19} strokeWidth={1.7} />
+            </button>
           </nav>
 
           <div className="sk-rail-divider" />
@@ -1122,8 +1147,25 @@ function App() {
                     }
                   />
                 )}
+                {page === "Amigos" && (
+                  <FriendsPage
+                    instances={instances}
+                    refreshNonce={0}
+                    onOpenPublish={(inst, existing) => window.dispatchEvent(new CustomEvent("noxen-open-publish", { detail: { inst, existing } }))}
+                    onInstancesUpdated={() => { bootCache.instances = null; refreshPlaytimeAndInstances(); refreshFolderIcons(); }}
+                    onToast={msg => showToast(msg)}
+                  />
+                )}
+                {page === "Capturas" && (
+                  <ScreenshotsPage onToast={msg => showToast(msg)} />
+                )}
               </main>
             </div>
+            <GlobalPublishHost instances={instances} onToast={msg => showToast(msg)} />
+            <GlobalChatHost onInstancesUpdated={() => { bootCache.instances = null; refreshPlaytimeAndInstances(); refreshFolderIcons(); }} onToast={msg => showToast(msg)} />
+            <GlobalSharedDetailHost onInstancesUpdated={() => { bootCache.instances = null; refreshPlaytimeAndInstances(); refreshFolderIcons(); }} onToast={msg => showToast(msg)} />
+            <SocialNotifier onOpenFriends={() => { setInstanceBrowser(null); setPage("Amigos"); }} />
+            <AutoShareSync instances={instances} />
           </>
         )}
 

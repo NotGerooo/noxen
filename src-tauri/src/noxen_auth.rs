@@ -543,13 +543,29 @@ pub async fn noxen_auth_logout(app: AppHandle) -> Result<NoxenAuthSnapshot, Stri
     Ok(snap)
 }
 pub(crate) fn supabase_base_url() -> Option<String> { get_config().map(|c| c.url) }
+pub(crate) async fn get_valid_session(app: &AppHandle) -> Result<(String, String, String, String), String> {
+    let cfg = get_config().ok_or_else(|| "Falta configurar Supabase en el launcher.".to_string())?;
+    let state = app.state::<NoxenAuthState>();
+    let need_refresh = {
+        let inner = state.inner.lock().await;
+        if inner.refresh_token.is_none() { return Err("Inicia sesión con tu cuenta Noxen para continuar.".to_string()); }
+        inner.access_token.is_none() || inner.expires_at <= now_secs().saturating_add(REFRESH_MARGIN_SECS)
+    };
+    if need_refresh {
+        let snap = do_refresh(app, true).await;
+        if snap.status != "authenticated" { return Err(snap.error.unwrap_or_else(|| "No se pudo validar tu sesión Noxen.".to_string())); }
+    }
+    let inner = state.inner.lock().await;
+    let (Some(tok), Some(uid)) = (inner.access_token.clone(), inner.user_id.clone()) else { return Err("Inicia sesión con tu cuenta Noxen primero.".to_string()); };
+    Ok((cfg.url, cfg.anon_key, tok, uid))
+}
 pub(crate) async fn sync_linked_mc_info(app: &AppHandle, mc_username: Option<&str>, mc_uuid: Option<&str>) -> Result<NoxenAuthSnapshot, String> {
     let state = app.state::<NoxenAuthState>();
-    let Some(cfg) = get_config() else { let inner = state.inner.lock().await; return Ok(build_snapshot(&inner)); };
-    let (at, uid) = { let inner = state.inner.lock().await; (inner.access_token.clone(), inner.user_id.clone()) };
-    let (Some(tok), Some(u)) = (at, uid) else { let inner = state.inner.lock().await; return Ok(build_snapshot(&inner)); };
+    let has_saved = { let inner = state.inner.lock().await; inner.refresh_token.is_some() };
+    if !has_saved || get_config().is_none() { let inner = state.inner.lock().await; return Ok(build_snapshot(&inner)); }
+    let (url, anon_key, tok, u) = get_valid_session(app).await?;
     let http = app.state::<reqwest::Client>();
-    let resp = http.patch(format!("{}/rest/v1/profiles", cfg.url)).header("apikey", &cfg.anon_key).bearer_auth(&tok)
+    let resp = http.patch(format!("{}/rest/v1/profiles", url)).header("apikey", &anon_key).bearer_auth(&tok)
         .header("Prefer", "return=minimal").query(&[("id", &format!("eq.{u}"))])
         .json(&serde_json::json!({ "mc_username": mc_username, "mc_uuid": mc_uuid })).send().await.map_err(|e| format!("Sin conexion: {e}"))?;
     if !resp.status().is_success() { return Err(format!("No se pudo actualizar Minecraft vinculado (HTTP {}).", resp.status())); }

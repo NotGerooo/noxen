@@ -34,9 +34,10 @@ pub fn launch_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
         return Err("No se encontró uninstall.exe. Instala Noxen usando Noxen-Setup.exe para habilitar esta opción.".into());
     }
 
-    std::process::Command::new(&uninstall_exe)
-        .arg("--uninstall")
-        .spawn()
+    let mut cmd = std::process::Command::new(&uninstall_exe);
+    cmd.arg("--uninstall");
+    #[cfg(target_os = "windows")] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
+    cmd.spawn()
         .map_err(|e| format!("No se pudo iniciar el desinstalador: {e}"))?;
 
     app.exit(0);
@@ -245,9 +246,9 @@ pub async fn download_and_apply_update(
                 .spawn()
                 .map_err(|e| format!("Error aplicando actualización: {e}"))?;
         } else {
-            Command::new(&actual_temp_path)
-                .spawn()
-                .map_err(|e| format!("Error iniciando instalador de actualización: {e}"))?;
+            let mut inst_cmd = Command::new(&actual_temp_path);
+            #[cfg(target_os = "windows")] { inst_cmd.creation_flags(0x08000000); }
+            inst_cmd.spawn().map_err(|e| format!("Error iniciando instalador de actualización: {e}"))?;
         }
     }
 
