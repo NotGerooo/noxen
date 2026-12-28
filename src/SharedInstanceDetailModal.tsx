@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Check, Copy, Download, Globe, Loader2, Lock, Package, Search, ShieldCheck, Users, X } from "lucide-react";
 import ModalPortal from "./ModalPortal";
 import { getPresetMeta } from "./instanceIcons";
@@ -14,7 +15,7 @@ const errMsg = (e: unknown) => e instanceof Error ? e.message : String(e);
 export function openSharedDetail(sharedId: string) { window.dispatchEvent(new CustomEvent("noxen-open-shared-detail", { detail: sharedId })); }
 
 export function ModIconStack({ sharedId, totalMods }: { sharedId: string; totalMods: number }) {
-  const [items, setItems] = useState<{ key: string; icon: string | null; label: string; src: "modrinth" | "curseforge" }[]>([]);
+  const [items, setItems] = useState<{ key: string; icon: string | null; label: string; src: "modrinth" | "curseforge" | "local" }[]>([]);
   useEffect(() => {
     let alive = true;
     void getSharedDetailsCached(sharedId).then(async d => {
@@ -32,7 +33,7 @@ export function ModIconStack({ sharedId, totalMods }: { sharedId: string; totalM
     <div className="nx-mod-stack" title={`${totalMods} mods en el manifiesto`}>
       {items.map(it => (
         <div key={it.key} className="nx-mod-stack-item" title={it.label}>
-          {it.icon ? <img src={it.icon} alt={it.label} loading="lazy" /> : <span>{it.src === "curseforge" ? "CF" : it.label.charAt(0).toUpperCase()}</span>}
+          {it.icon ? <img src={it.icon} alt={it.label} loading="lazy" /> : <span>{it.src === "curseforge" ? "CF" : it.src === "local" ? "LC" : it.label.charAt(0).toUpperCase()}</span>}
         </div>
       ))}
       {extra > 0 && <div className="nx-mod-stack-item nx-mod-stack-more">+{extra}</div>}
@@ -49,6 +50,8 @@ export function GlobalSharedDetailHost({ onInstancesUpdated, onToast }: { onInst
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "mod" | "resourcepack" | "shader">("all");
   const [installing, setInstalling] = useState(false);
+  const [confirmInstall, setConfirmInstall] = useState(false);
+  const [installProg, setInstallProg] = useState<string>("");
   const [copied, setCopied] = useState(false);
   const [accentFg, setAccentFg] = useState("#ffffff");
 
@@ -60,7 +63,7 @@ export function GlobalSharedDetailHost({ onInstancesUpdated, onToast }: { onInst
 
   useEffect(() => {
     if (!sharedId) return;
-    let alive = true; setLoading(true); setErr(null); setData(null); setQuery(""); setKind("all"); setCopied(false); setAccentFg(computeSocialAccentFg());
+    let alive = true; setLoading(true); setErr(null); setData(null); setQuery(""); setKind("all"); setCopied(false); setConfirmInstall(false); setInstallProg(""); setAccentFg(computeSocialAccentFg());
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setSharedId(null); } };
     window.addEventListener("keydown", onKey, true);
     void getSharedDetailsCached(sharedId).then(async d => {
@@ -83,13 +86,19 @@ export function GlobalSharedDetailHost({ onInstancesUpdated, onToast }: { onInst
   if (!sharedId) return null;
   const item = data?.item; const preset = getPresetMeta(item?.icon_preset ?? undefined);
   const VisIcon = item?.visibility === "public" ? Globe : item?.visibility === "friends" ? Users : Lock;
-  const doInstall = async () => {
-    if (!item) return; setInstalling(true);
+  const localFiles = (data?.files ?? []).filter(f => f.source === "local");
+  const fmtMb = (b = 0) => `${(b / 1048576).toFixed(1)} MB`;
+  const doInstall = async (confirmed = false) => {
+    if (!item) return;
+    if (!confirmed && localFiles.length > 0) { setConfirmInstall(true); return; }
+    setInstalling(true); setInstallProg("Preparando instalación...");
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listen<string>("install-progress", ev => { const m = String(ev.payload || "").trim(); if (m) setInstallProg(m); });
       const res = await socialInstallSharedInstance(item.id, null, loadUiSettings().curseforgeApiKey || null);
       if (res.content_metadata?.length) { try { const r = JSON.parse(localStorage.getItem("noxen-instance-content") || "{}"); r[res.instance.id] = res.content_metadata; localStorage.setItem("noxen-instance-content", JSON.stringify(dedupeInstalledMap(r))); window.dispatchEvent(new CustomEvent("noxen-content-updated")); } catch { /* ignore */ } }
       onInstancesUpdated?.(); onToast(res.message); setSharedId(null);
-    } catch (e) { onToast(errMsg(e)); } finally { setInstalling(false); }
+    } catch (e) { onToast(errMsg(e)); } finally { unlisten?.(); setInstallProg(""); setInstalling(false); setConfirmInstall(false); }
   };
 
   return (
@@ -108,11 +117,20 @@ export function GlobalSharedDetailHost({ onInstancesUpdated, onToast }: { onInst
               <span className={`nx-soc-badge vis-${item.visibility}`}><VisIcon size={11} />{item.visibility === "public" ? "Pública" : item.visibility === "friends" ? "Solo amigos" : "Privada"}</span>
               <span className="nx-soc-badge">{data.files.length} archivos · {(data.size_bytes / 1024).toFixed(1)} KB</span>
               <span className="nx-soc-badge"><ShieldCheck size={11} />HTTPS Modrinth/CurseForge</span>
+              {localFiles.length > 0 && <span className="nx-soc-badge" style={{ borderColor: "rgba(239,68,68,0.45)", color: "#ef4444" }}>{localFiles.length} locales (Noxen)</span>}
               <button type="button" className="nx-soc-code" onClick={() => { void navigator.clipboard.writeText(item.share_code); setCopied(true); onToast(`Código ${item.share_code} copiado`); window.setTimeout(() => setCopied(false), 1600); }}>{copied ? <Check size={11} /> : <Copy size={11} />}{item.share_code}</button>
             </div>
             <div className="nx-soc-search-bar"><div style={{ position: "relative", flex: 1, minWidth: 160 }}><Search size={14} style={{ position: "absolute", left: 10, top: 11, opacity: 0.55 }} /><input className="sk-input" style={{ width: "100%", height: 36, paddingLeft: 30 }} placeholder="Buscar mod o pack..." value={query} onChange={e => setQuery(e.target.value)} /></div><div className="sk-segmented"><button type="button" className={kind === "all" ? "active" : ""} onClick={() => setKind("all")}>Todos</button><button type="button" className={kind === "mod" ? "active" : ""} onClick={() => setKind("mod")}>Mods</button><button type="button" className={kind === "resourcepack" ? "active" : ""} onClick={() => setKind("resourcepack")}>Packs</button><button type="button" className={kind === "shader" ? "active" : ""} onClick={() => setKind("shader")}>Shaders</button></div></div>
-            <div className="nx-detail-list">{files.length === 0 ? <div className="nx-soc-empty"><Package size={20} /><span>Sin elementos para este filtro.</span></div> : files.map(f => { const mr = f.source === "modrinth" ? mrMeta[f.projectId] : undefined; const ttl = mr?.title || baseName(f.path); return (<div key={`${f.source}-${f.fileId}`} className="nx-detail-mod-row"><div className="nx-soc-avatar" style={{ width: 34, height: 34, borderRadius: 9 }}>{mr?.icon_url ? <img src={mr.icon_url} alt={ttl} loading="lazy" /> : <span style={{ fontSize: 11 }}>{f.source === "curseforge" ? "CF" : ttl.charAt(0).toUpperCase()}</span>}</div><div className="nx-soc-row-meta" style={{ flex: 1 }}><strong>{ttl}</strong><span>{mr?.description || `${f.source === "curseforge" ? "CurseForge" : "Modrinth"} · ${baseName(f.path)}`}</span></div><div className="nx-soc-badges">{f.enabled === false && <span className="nx-soc-badge">Desactivado</span>}<span className="nx-soc-badge">{f.source === "curseforge" ? "CF" : "MR"}</span></div></div>); })}</div>
-            <div className="nx-acc-modal-foot"><button type="button" className="nx-soc-btn" onClick={() => setSharedId(null)}>Cerrar</button><button type="button" className="nx-soc-btn primary" disabled={installing} onClick={() => void doInstall()}>{installing ? <Loader2 size={14} className="nx-auth-spin" /> : <Download size={14} />}<span>{installing ? "Instalando..." : "Instalar en 1 clic"}</span></button></div>
+            <div className="nx-detail-list">{files.length === 0 ? <div className="nx-soc-empty"><Package size={20} /><span>Sin elementos para este filtro.</span></div> : files.map(f => { const mr = f.source === "modrinth" ? mrMeta[f.projectId] : undefined; const ttl = mr?.title || baseName(f.path); const isLocal = f.source === "local"; return (<div key={`${f.source}-${f.fileId}`} className="nx-detail-mod-row"><div className="nx-soc-avatar" style={{ width: 34, height: 34, borderRadius: 9, ...(isLocal ? { background: "#101014", color: "#ef4444", border: "1px solid rgba(239,68,68,0.45)" } : {}) }}>{mr?.icon_url ? <img src={mr.icon_url} alt={ttl} loading="lazy" /> : <span style={{ fontSize: 11 }}>{f.source === "curseforge" ? "CF" : isLocal ? "LC" : ttl.charAt(0).toUpperCase()}</span>}</div><div className="nx-soc-row-meta" style={{ flex: 1 }}><strong>{ttl}</strong><span>{mr?.description || (isLocal ? `Mod local · Noxen Storage · ${fmtMb(f.size)}` : `${f.source === "curseforge" ? "CurseForge" : "Modrinth"} · ${baseName(f.path)}`)}</span></div><div className="nx-soc-badges">{f.enabled === false && <span className="nx-soc-badge">Desactivado</span>}<span className="nx-soc-badge" style={isLocal ? { borderColor: "rgba(239,68,68,0.45)", color: "#ef4444" } : undefined}>{f.source === "curseforge" ? "CF" : isLocal ? "LOCAL" : "MR"}</span></div></div>); })}</div>
+            {confirmInstall && localFiles.length > 0 && (
+              <div style={{ background: "#101014", border: "1px solid rgba(239,68,68,0.45)", borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 5, maxHeight: 150, overflowY: "auto" }}>
+                <strong style={{ fontSize: 12, color: "#ef4444" }}>Esta instancia incluye {localFiles.length} mods locales ({fmtMb(localFiles.reduce((a, m) => a + (m.size ?? 0), 0))})</strong>
+                <span style={{ fontSize: 11.5, color: "var(--nx-text-muted)" }}>Se descargarán desde Noxen Storage (verificados por SHA-1). Asegúrate de confiar en el autor.</span>
+                {localFiles.map(m => (<div key={m.fileId} style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5 }}><span>{baseName(m.path)}</span><span style={{ color: "var(--nx-text-muted)" }}>{fmtMb(m.size)}</span></div>))}
+              </div>
+            )}
+            {installing && installProg && <div style={{ background: "#101014", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, padding: "6px 10px", fontSize: 11.5, color: "var(--nx-text-muted)" }}>{installProg}</div>}
+            <div className="nx-acc-modal-foot"><button type="button" className="nx-soc-btn" disabled={installing} onClick={() => { if (confirmInstall) setConfirmInstall(false); else setSharedId(null); }}>{confirmInstall ? "Cancelar" : "Cerrar"}</button><button type="button" className="nx-soc-btn primary" disabled={installing} onClick={() => void doInstall(confirmInstall)}>{installing ? <Loader2 size={14} className="nx-auth-spin" /> : <Download size={14} />}<span>{installing ? "Instalando..." : confirmInstall ? "Confirmar e instalar" : "Instalar en 1 clic"}</span></button></div>
           </>
         )}
       </div>

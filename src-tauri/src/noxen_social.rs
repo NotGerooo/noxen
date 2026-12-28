@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::instances::{create_shared_instance_dir, load_instances, rename_instance_directory, save_instances};
 use crate::models::{ImportedInstanceResult, Instance};
 use crate::noxen_auth::get_valid_session;
-use crate::noxen_pack::{build_shared_manifest_v2, import_noxen_v2_manifest_only, is_safe_rel_path};
+use crate::noxen_pack::{build_manifest_json_v2, classify_shared_files_v2, import_noxen_v2_manifest_only_with_auth, is_safe_rel_path, is_valid_local_mod_path, LocalModAuth, LocalModCandidate, MAX_LOCAL_MOD_BYTES};
 use crate::utils::decode_base64_data;
 
 const MAX_PAYLOAD_BYTES: usize = 102_400;
@@ -72,7 +72,9 @@ pub struct SharedInstanceSummary {
 }
 fn default_true() -> bool { true }
 #[derive(Clone, Debug, Serialize)]
-pub struct PublishResult { pub item: SharedInstanceSummary, pub linked_mods: usize, pub unlinked_count: usize, pub icon_dropped: bool, pub size_bytes: usize }
+pub struct PublishResult { pub item: SharedInstanceSummary, pub linked_mods: usize, pub local_uploaded: usize, pub local_reused: usize, pub unlinked_count: usize, pub oversized_files: Vec<String>, pub icon_dropped: bool, pub size_bytes: usize }
+#[derive(Clone, Debug, Serialize)]
+pub struct PublishPreviewResult { pub linked_mods: usize, pub linked_other: usize, pub local_mods: Vec<LocalModCandidate>, pub oversized_mods: Vec<LocalModCandidate>, pub skipped_other_local: Vec<LocalModCandidate> }
 #[derive(Clone, Debug, Serialize)]
 pub struct FriendProfilePayload { pub profile: SocialUserCard, pub instances: Vec<SharedInstanceSummary> }
 #[derive(Deserialize)]
@@ -132,13 +134,23 @@ fn validate_received_manifest(manifest: &serde_json::Value) -> Result<(), String
         let allowed_root = path.starts_with("mods/") || path.starts_with("resourcepacks/") || path.starts_with("shaderpacks/");
         if !allowed_root || !is_safe_rel_path(path) || path.contains("/.") { return Err("Ruta insegura detectada en el manifiesto recibido.".into()); }
         let src = fo.get("source").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
-        if src != "modrinth" && src != "curseforge" { return Err("Solo se permiten mods de Modrinth o CurseForge.".into()); }
+        if src != "modrinth" && src != "curseforge" && src != "local" { return Err("Origen de mod no permitido.".into()); }
+        let ftype = fo.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
         let pid = fo.get("projectId").and_then(|v| v.as_str()).unwrap_or("");
         let fid = fo.get("fileId").and_then(|v| v.as_str()).unwrap_or("");
-        let ids_ok = if src == "curseforge" { (1..=16).contains(&pid.len()) && (1..=16).contains(&fid.len()) && pid.bytes().all(|b| b.is_ascii_digit()) && fid.bytes().all(|b| b.is_ascii_digit()) } else { (1..=64).contains(&pid.len()) && (1..=64).contains(&fid.len()) && pid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_'|'-')) && fid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_'|'-')) };
-        if !ids_ok { return Err(format!("ID de mod inválido ({src}: {path}).")); }
         let sha = fo.get("sha1").and_then(|v| v.as_str()).unwrap_or("");
-        if !sha.is_empty() && (sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("SHA-1 inválido en el manifiesto.".into()); }
+        if src == "local" {
+            if ftype != "mod" || !is_valid_local_mod_path(path) { return Err(format!("Solo se permiten mods/*.jar locales ({path}).")); }
+            if pid != "local" || fid.len() != 40 || !fid.bytes().all(|b| b.is_ascii_hexdigit()) || !sha.eq_ignore_ascii_case(fid) {
+                return Err(format!("Firma local inválida ({path})."));
+            }
+            let sz = fo.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+            if sz == 0 || sz > MAX_LOCAL_MOD_BYTES { return Err(format!("Mod local fuera del límite de 50 MB ({path}).")); }
+        } else {
+            let ids_ok = if src == "curseforge" { (1..=16).contains(&pid.len()) && (1..=16).contains(&fid.len()) && pid.bytes().all(|b| b.is_ascii_digit()) && fid.bytes().all(|b| b.is_ascii_digit()) } else { (1..=64).contains(&pid.len()) && (1..=64).contains(&fid.len()) && pid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_'|'-')) && fid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_'|'-')) };
+            if !ids_ok { return Err(format!("ID de mod inválido ({src}: {path}).")); }
+            if !sha.is_empty() && (sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit())) { return Err("SHA-1 inválido en el manifiesto.".into()); }
+        }
     }
     Ok(())
 }
@@ -247,28 +259,156 @@ pub async fn social_list_my_shared(app: AppHandle) -> Result<Vec<SharedInstanceS
     Ok(rows)
 }
 
+fn extract_local_shas(manifest: &serde_json::Value) -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    if let Some(arr) = manifest["files"].as_array() {
+        for f in arr {
+            if f["source"].as_str().map(|s| s.eq_ignore_ascii_case("local")).unwrap_or(false) {
+                if let Some(fid) = f["fileId"].as_str() {
+                    let low = fid.to_ascii_lowercase();
+                    if low.len() == 40 && low.bytes().all(|b| b.is_ascii_hexdigit()) { set.insert(low); }
+                }
+            }
+        }
+    }
+    set
+}
+
+async fn fetch_owner_manifests(http: &reqwest::Client, url: &str, key: &str, tok: &str, uid: &str) -> Result<Vec<(String, serde_json::Value)>, String> {
+    let resp = http.get(format!("{url}/rest/v1/shared_instances")).header("apikey", key).bearer_auth(tok)
+        .query(&[("owner_id", format!("eq.{uid}")), ("select", "id,manifest".into())])
+        .send().await.map_err(|e| format!("Sin conexión: {e}"))?;
+    if !resp.status().is_success() { return Err(supa_err(resp, "No se pudieron consultar tus instancias").await); }
+    let rows = resp.json::<Vec<serde_json::Value>>().await.map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().filter_map(|r| Some((r["id"].as_str()?.to_string(), r["manifest"].clone()))).collect())
+}
+
+async fn upload_local_mod_object(http: &reqwest::Client, url: &str, key: &str, tok: &str, uid: &str, sha1: &str, abs_path: &std::path::Path) -> Result<bool, String> {
+    let bytes = tokio::fs::read(abs_path).await.map_err(|e| format!("No se pudo leer mod local: {e}"))?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_LOCAL_MOD_BYTES {
+        return Err("Mod local fuera del límite de 50 MB.".into());
+    }
+    let obj_url = format!("{url}/storage/v1/object/shared-mods/{uid}/{sha1}.jar");
+    let resp = http.post(&obj_url).header("apikey", key).bearer_auth(tok)
+        .header("Content-Type", "application/java-archive").header("x-upsert", "false")
+        .body(bytes).send().await.map_err(|e| format!("Error subiendo mod local: {e}"))?;
+    if resp.status().is_success() { return Ok(true); }
+    let code = resp.status();
+    let txt = resp.text().await.unwrap_or_default();
+    let low = txt.to_ascii_lowercase();
+    if code.as_u16() == 409 || low.contains("already exists") || low.contains("duplicate") {
+        return Ok(false);
+    }
+    Err(format!("No se pudo subir mod local ({code}): {txt}"))
+}
+
+async fn delete_local_mod_objects(http: &reqwest::Client, url: &str, key: &str, tok: &str, uid: &str, shas: &[String]) {
+    for sha in shas {
+        if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+        let obj_url = format!("{url}/storage/v1/object/shared-mods/{uid}/{sha}.jar");
+        let _ = http.delete(&obj_url).header("apikey", key).bearer_auth(tok).send().await;
+    }
+}
+
+fn resolve_instance_game_dir(app: &AppHandle, inst: &Instance) -> Result<std::path::PathBuf, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let minecraft = root.join(".minecraft");
+    if inst.id == "default" { Ok(minecraft) } else {
+        let folder = inst.folder_name.clone().filter(|f| is_safe_rel_path(f)).ok_or_else(|| "Carpeta de instancia inválida.".to_string())?;
+        Ok(minecraft.join("instances").join(folder))
+    }
+}
+
+#[tauri::command]
+pub async fn social_preview_publish(
+    instance_id: String, content_metadata: Option<serde_json::Value>, modpack_meta: Option<serde_json::Value>,
+    api_key: Option<String>, app: AppHandle,
+) -> Result<PublishPreviewResult, String> {
+    let _ = modpack_meta;
+    let inst = load_instances(app.clone())?.into_iter().find(|i| i.id == instance_id).ok_or_else(|| "Instancia no encontrada.".to_string())?;
+    let game_dir = resolve_instance_game_dir(&app, &inst)?;
+    let (manifest_files, local_uploads, oversized_mods, skipped_other_local) = classify_shared_files_v2(&game_dir, content_metadata, api_key, &app).await?;
+    let linked_mods = manifest_files.iter().filter(|f| f.file_type == "mod").count();
+    let linked_other = manifest_files.len().saturating_sub(linked_mods);
+    let local_mods = local_uploads.into_iter().map(|u| LocalModCandidate {
+        file_name: u.file_name, path: u.file.path, sha1: u.file.sha1, size: u.file.size,
+        enabled: u.file.enabled, too_large: false, supported: true, reason: None,
+    }).collect();
+    Ok(PublishPreviewResult { linked_mods, linked_other, local_mods, oversized_mods, skipped_other_local })
+}
+
 #[tauri::command]
 pub async fn social_publish_instance(
     instance_id: String, visibility: Option<String>, custom_icon_data_url: Option<String>,
     content_metadata: Option<serde_json::Value>, modpack_meta: Option<serde_json::Value>,
     api_key: Option<String>, existing_shared_id: Option<String>, follows_global: Option<bool>, app: AppHandle,
 ) -> Result<PublishResult, String> {
+    social_publish_instance_inner(instance_id, visibility, custom_icon_data_url, content_metadata, modpack_meta, api_key, existing_shared_id, follows_global, true, app).await
+}
+
+async fn social_publish_instance_inner(
+    instance_id: String, visibility: Option<String>, custom_icon_data_url: Option<String>,
+    content_metadata: Option<serde_json::Value>, modpack_meta: Option<serde_json::Value>,
+    api_key: Option<String>, existing_shared_id: Option<String>, follows_global: Option<bool>,
+    allow_local_uploads: bool, app: AppHandle,
+) -> Result<PublishResult, String> {
     let (url, key, tok, uid) = get_valid_session(&app).await?;
     let vis = normalize_visibility(visibility.as_deref())?;
     let fg = follows_global.unwrap_or(true);
     let inst = load_instances(app.clone())?.into_iter().find(|i| i.id == instance_id).ok_or_else(|| "Instancia no encontrada.".to_string())?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let minecraft = root.join(".minecraft");
-    let game_dir = if inst.id == "default" { minecraft } else {
-        let folder = inst.folder_name.clone().filter(|f| is_safe_rel_path(f)).ok_or_else(|| "Carpeta de instancia inválida.".to_string())?;
-        minecraft.join("instances").join(folder)
-    };
-    let (mut manifest, linked_mods, unlinked_count) = build_shared_manifest_v2(&inst, &game_dir, content_metadata, modpack_meta, api_key, &app).await?;
+    let game_dir = resolve_instance_game_dir(&app, &inst)?;
+    let http = app.state::<reqwest::Client>();
+    let upd_id = existing_shared_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(sid) = upd_id { if !is_uuid(sid) { return Err("ID de publicación inválido.".into()); } }
+    let owner_rows = fetch_owner_manifests(&http, &url, &key, &tok, &uid).await?;
+    let mut old_local_shas = std::collections::HashSet::new();
+    let mut all_known_shas = std::collections::HashSet::new();
+    for (rid, rman) in &owner_rows {
+        let shas = extract_local_shas(rman);
+        if upd_id == Some(rid.as_str()) { old_local_shas.extend(shas.iter().cloned()); }
+        all_known_shas.extend(shas);
+    }
+    let (mut manifest_files, local_uploads, oversized_mods, skipped_other) = classify_shared_files_v2(&game_dir, content_metadata, api_key, &app).await?;
+    let linked_mods = manifest_files.iter().filter(|f| f.file_type == "mod").count();
+    let oversized_files: Vec<String> = oversized_mods.iter().map(|m| format!("{} ({:.1} MB)", m.file_name, m.size as f64 / 1_048_576.0)).collect();
+    let mut unlinked_count = oversized_mods.len() + skipped_other.len();
+    let mut newly_uploaded: Vec<String> = Vec::new();
+    let mut local_uploaded: usize = 0;
+    let mut local_reused: usize = 0;
+    let mut seen_local_sha = std::collections::HashSet::new();
+    let total_local = local_uploads.len();
+    for (idx, spec) in local_uploads.into_iter().enumerate() {
+        let sha = spec.file.file_id.to_ascii_lowercase();
+        if all_known_shas.contains(&sha) || seen_local_sha.contains(&sha) {
+            local_reused += 1;
+            seen_local_sha.insert(sha);
+            manifest_files.push(spec.file);
+            continue;
+        }
+        if !allow_local_uploads {
+            unlinked_count += 1;
+            continue;
+        }
+        let _ = app.emit("social-local-progress", serde_json::json!({ "phase": "upload", "done": idx, "total": total_local, "fileName": spec.file_name }));
+        match upload_local_mod_object(&http, &url, &key, &tok, &uid, &sha, &spec.abs_path).await {
+            Ok(true) => { local_uploaded += 1; newly_uploaded.push(sha.clone()); seen_local_sha.insert(sha); manifest_files.push(spec.file); }
+            Ok(false) => { local_reused += 1; seen_local_sha.insert(sha); manifest_files.push(spec.file); }
+            Err(e) => {
+                let rollback: Vec<String> = newly_uploaded.into_iter().filter(|s| !all_known_shas.contains(s)).collect();
+                delete_local_mod_objects(&http, &url, &key, &tok, &uid, &rollback).await;
+                return Err(e);
+            }
+        }
+        let _ = app.emit("social-local-progress", serde_json::json!({ "phase": "upload", "done": idx + 1, "total": total_local, "fileName": spec.file_name }));
+    }
+    let mut manifest = build_manifest_json_v2(&inst, &game_dir, &modpack_meta, &manifest_files);
     let clean_name = truncate_chars(&inst.name, 60);
     let clean_ver = truncate_chars(&inst.version, 32);
     let clean_loader = truncate_chars(&inst.loader, 24);
     let clean_preset = inst.icon_preset.as_deref().map(|s| truncate_chars(s, 40)).filter(|s| !s.is_empty());
     if clean_name.is_empty() || clean_ver.is_empty() || clean_loader.is_empty() || !clean_loader.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' '|'_'|'.'|'-')) {
+        let rollback: Vec<String> = newly_uploaded.into_iter().filter(|s| !all_known_shas.contains(s)).collect();
+        delete_local_mod_objects(&http, &url, &key, &tok, &uid, &rollback).await;
         return Err("Nombre, versión o loader no válido para publicar.".into());
     }
     manifest["name"] = serde_json::Value::String(clean_name.clone());
@@ -279,18 +419,23 @@ pub async fn social_publish_instance(
         let clv = truncate_chars(&lv, 48);
         if clv.is_empty() { if let Some(m) = manifest.as_object_mut() { m.remove("loader_version"); } } else { manifest["loader_version"] = serde_json::Value::String(clv); }
     }
-    validate_received_manifest(&manifest)?;
+    if let Err(e) = validate_received_manifest(&manifest) {
+        let rollback: Vec<String> = newly_uploaded.into_iter().filter(|s| !all_known_shas.contains(s)).collect();
+        delete_local_mod_objects(&http, &url, &key, &tok, &uid, &rollback).await;
+        return Err(e);
+    }
     let icon_sent = custom_icon_data_url.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
     let mut icon = sanitize_icon(custom_icon_data_url);
     let mut icon_dropped = icon_sent && icon.is_none();
     let m_len = approx_pg_json_len(&manifest)?;
-    if m_len > MAX_PAYLOAD_BYTES { return Err("El manifiesto supera el límite de 100 KB.".into()); }
+    if m_len > MAX_PAYLOAD_BYTES {
+        let rollback: Vec<String> = newly_uploaded.into_iter().filter(|s| !all_known_shas.contains(s)).collect();
+        delete_local_mod_objects(&http, &url, &key, &tok, &uid, &rollback).await;
+        return Err("El manifiesto supera el límite de 100 KB.".into());
+    }
     if m_len + icon.as_deref().map(|s| s.len()).unwrap_or(0) > MAX_PAYLOAD_BYTES { icon = None; icon_dropped = true; }
     let size_bytes = m_len + icon.as_deref().map(|s| s.len()).unwrap_or(0);
-    let http = app.state::<reqwest::Client>();
-    let upd_id = existing_shared_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let resp = if let Some(sid) = upd_id {
-        if !is_uuid(sid) { return Err("ID de publicación inválido.".into()); }
         let body = serde_json::json!({ "name": clean_name, "mc_version": clean_ver, "loader": clean_loader, "icon_preset": clean_preset, "icon_data_url": icon, "visibility": vis, "follows_global": fg, "manifest": manifest });
         http.patch(format!("{url}/rest/v1/shared_instances")).header("apikey", &key).bearer_auth(&tok).header("Prefer", "return=representation")
             .query(&[("id", format!("eq.{sid}")), ("owner_id", format!("eq.{uid}")), ("select", SUMMARY_COLS.into())]).json(&body).send().await
@@ -298,12 +443,32 @@ pub async fn social_publish_instance(
         let body = serde_json::json!({ "owner_id": uid, "name": clean_name, "mc_version": clean_ver, "loader": clean_loader, "icon_preset": clean_preset, "icon_data_url": icon, "visibility": vis, "follows_global": fg, "manifest": manifest });
         http.post(format!("{url}/rest/v1/shared_instances")).header("apikey", &key).bearer_auth(&tok).header("Prefer", "return=representation")
             .query(&[("select", SUMMARY_COLS)]).json(&body).send().await
-    }.map_err(|e| format!("Sin conexión: {e}"))?;
-    if !resp.status().is_success() { return Err(supa_err(resp, "No se pudo publicar la instancia").await); }
+    }.map_err(|e| format!("Sin conexión: {e}"));
+    let resp = match resp {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            let rollback: Vec<String> = newly_uploaded.into_iter().filter(|s| !all_known_shas.contains(s)).collect();
+            delete_local_mod_objects(&http, &url, &key, &tok, &uid, &rollback).await;
+            return Err(supa_err(r, "No se pudo publicar la instancia").await);
+        }
+        Err(e) => {
+            let rollback: Vec<String> = newly_uploaded.into_iter().filter(|s| !all_known_shas.contains(s)).collect();
+            delete_local_mod_objects(&http, &url, &key, &tok, &uid, &rollback).await;
+            return Err(e);
+        }
+    };
     let mut rows = resp.json::<Vec<SharedInstanceSummary>>().await.map_err(|e| e.to_string())?;
     let mut item = rows.pop().ok_or_else(|| "Publicación no encontrada o sin permiso.".to_string())?;
     item.icon_data_url = sanitize_icon(item.icon_data_url.take());
-    Ok(PublishResult { item, linked_mods, unlinked_count, icon_dropped, size_bytes })
+    if !old_local_shas.is_empty() {
+        let mut still_used = seen_local_sha.clone();
+        for (rid, rman) in &owner_rows {
+            if rid != &item.id { still_used.extend(extract_local_shas(rman)); }
+        }
+        let orphans: Vec<String> = old_local_shas.into_iter().filter(|s| !still_used.contains(s)).collect();
+        if !orphans.is_empty() { delete_local_mod_objects(&http, &url, &key, &tok, &uid, &orphans).await; }
+    }
+    Ok(PublishResult { item, linked_mods, local_uploaded, local_reused, unlinked_count, oversized_files, icon_dropped, size_bytes })
 }
 
 #[tauri::command]
@@ -327,9 +492,19 @@ pub async fn social_delete_shared_instance(shared_id: String, app: AppHandle) ->
     if !is_uuid(&shared_id) { return Err("ID inválido.".into()); }
     let (url, key, tok, uid) = get_valid_session(&app).await?;
     let http = app.state::<reqwest::Client>();
+    let owner_rows = fetch_owner_manifests(&http, &url, &key, &tok, &uid).await.unwrap_or_default();
+    let mut old_shas = std::collections::HashSet::new();
+    let mut still_used = std::collections::HashSet::new();
+    for (rid, rman) in &owner_rows {
+        let shas = extract_local_shas(rman);
+        if rid == &shared_id { old_shas.extend(shas); } else { still_used.extend(shas); }
+    }
     let resp = http.delete(format!("{url}/rest/v1/shared_instances")).header("apikey", &key).bearer_auth(&tok)
         .query(&[("id", format!("eq.{shared_id}")), ("owner_id", format!("eq.{uid}"))]).send().await.map_err(|e| format!("Sin conexión: {e}"))?;
-    if !resp.status().is_success() { return Err(supa_err(resp, "No se pudo eliminar la publicación").await); } Ok(())
+    if !resp.status().is_success() { return Err(supa_err(resp, "No se pudo eliminar la publicación").await); }
+    let orphans: Vec<String> = old_shas.into_iter().filter(|s| !still_used.contains(s)).collect();
+    if !orphans.is_empty() { delete_local_mod_objects(&http, &url, &key, &tok, &uid, &orphans).await; }
+    Ok(())
 }
 
 #[tauri::command]
@@ -384,7 +559,8 @@ pub async fn social_install_shared_instance(shared_id: String, custom_name: Opti
     let preset = row.icon_preset.as_deref().map(|s| truncate_chars(s, 40)).filter(|s| !s.is_empty()).or_else(|| Some("lectern".into()));
     let (folder_name, game_dir) = create_shared_instance_dir(&app, &clean_name)?;
     let _ = app.emit("install-progress", format!("Instalando {}...", clean_name));
-    let dl_res = match import_noxen_v2_manifest_only(&game_dir, &row.manifest, &api_key, &app).await {
+    let local_auth = Some(LocalModAuth { supabase_url: url.clone(), api_key: key.clone(), access_token: tok.clone(), owner_id: row.owner_id.clone() });
+    let dl_res = match import_noxen_v2_manifest_only_with_auth(&game_dir, &row.manifest, &api_key, local_auth, &app).await {
         Ok(r) => r, Err(e) => { let _ = fs::remove_dir_all(&game_dir); return Err(e); }
     };
     let mut installed_files = Vec::new();
@@ -453,7 +629,7 @@ pub async fn social_sync_all_instances(items: Vec<SyncInstanceInput>, api_key: O
             None => (global_vis.clone(), true, None),
         };
         let is_upd = sid.is_some();
-        match social_publish_instance(inst.id.clone(), Some(vis), inp.as_ref().and_then(|x| x.custom_icon_data_url.clone()), inp.as_ref().and_then(|x| x.content_metadata.clone()), None, api_key.clone(), sid, Some(fg), app.clone()).await {
+        match social_publish_instance_inner(inst.id.clone(), Some(vis), inp.as_ref().and_then(|x| x.custom_icon_data_url.clone()), inp.as_ref().and_then(|x| x.content_metadata.clone()), None, api_key.clone(), sid, Some(fg), false, app.clone()).await {
             Ok(res) => { mapping.insert(inst.id, res.item.id); if is_upd { updated += 1; } else { created += 1; } }
             Err(e) => errors.push(format!("{}: {e}", inst.name)),
         }

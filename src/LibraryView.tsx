@@ -12,14 +12,14 @@ type Props = {
   onQueryChange: (val: string) => void; onSortChange: (val: "lastPlayed" | "name" | "version") => void;
   onViewChange: (val: "grid" | "list") => void; onRefreshLibrary: () => void;
   onOpenCreateModal: (mode: "create" | "import") => void; onOpenInstance: (inst: InstanceItem) => void;
-  onPlayInstance: (inst: InstanceItem) => void; onOpenSettings: (inst: InstanceItem) => void;
+  onPlayInstance: (inst: InstanceItem) => void; onCloseInstance?: (inst: InstanceItem) => void; onOpenSettings: (inst: InstanceItem) => void;
   renderInstanceAvatar: (inst: InstanceItem, className: string) => React.ReactNode;
 };
 
 export default function LibraryView({
   visibleInstances, selectedName, query, sort, view, error, launchingId, launchStatus,
   onQueryChange, onSortChange, onViewChange, onRefreshLibrary, onOpenCreateModal,
-  onOpenInstance, onPlayInstance, onOpenSettings, renderInstanceAvatar
+  onOpenInstance, onPlayInstance, onCloseInstance, onOpenSettings, renderInstanceAvatar
 }: Props) {
   return (
     <>
@@ -60,7 +60,7 @@ export default function LibraryView({
                 <div className="sk-lib-card-foot"><span className={`sk-loader-badge ${inst.loader.toLowerCase()}`}>{inst.loader}</span><span className="sk-ver-pill">{inst.version}</span></div>
               </div>
               <div className="sk-lib-hover-overlay">
-                <button type="button" className="sk-hover-play" onClick={e => { e.stopPropagation(); onPlayInstance(inst); }}><Play size={14} fill="currentColor" /><span>{isRunning ? "En ejecución" : isStarting ? "Iniciando..." : "Jugar ahora"}</span></button>
+                {isRunning || isStarting ? (<button type="button" className="sk-hover-close" onClick={e => { e.stopPropagation(); onCloseInstance?.(inst); }} title={isRunning ? "Forzar cierre del juego" : "Cancelar inicio"}><X size={14} /><span>Cerrar</span></button>) : (<button type="button" className="sk-hover-play" onClick={e => { e.stopPropagation(); onPlayInstance(inst); }}><Play size={14} fill="currentColor" /><span>Jugar ahora</span></button>)}
                 <button type="button" className="sk-hover-gear" onClick={e => { e.stopPropagation(); onOpenSettings(inst); }} title="Ajustes de la instancia"><Settings size={16} /></button>
               </div>
             </article>

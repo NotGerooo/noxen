@@ -224,6 +224,7 @@ function App() {
   const [customIcons, setCustomIcons] = useState<Record<string, string>>(() => loadCustomIcons());
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [launchStatus, setLaunchStatus] = useState<InstanceLaunchStatus | null>(null);
+  const cancelRequestedRef = useRef<string | null>(null);
   const [playtimeStats, setPlaytimeStats] = useState<PlaytimeStats>({ daily_secs: {}, sessions: [] });
   const [quickTip, setQuickTip] = useState<{ label: string; top: number; left: number } | null>(null);
   const [uiTip, setUiTip] = useState<{ text: string; left: number; top: number; side: "top" | "bottom"; arrowX: number; wrap: boolean } | null>(null);
@@ -285,20 +286,28 @@ function App() {
     void listen<{ instanceId: string }>("minecraft-running", event => {
       if (!active) return;
       const id = event.payload?.instanceId;
-      if (!id) return;
+      if (!id || cancelRequestedRef.current === id) return;
       mcRunningRef.current = true;
       if (mcStopTimer) window.clearTimeout(mcStopTimer);
       ambientMusic.fadeTo(0, 500);
       mcStopTimer = window.setTimeout(() => { if (mcRunningRef.current) ambientMusic.stop(); }, 540);
       setLaunchStatus({ instanceId: id, phase: "running", label: "En ejecución" });
+      const curUi = loadUiSettings();
+      if (curUi.launchBehavior === "minimize") {
+        getCurrentWindow().minimize().catch(() => {});
+      } else if (curUi.launchBehavior === "hide") {
+        getCurrentWindow().hide().catch(() => {});
+      }
     }).then(fn => { if (active) unlisteners.push(fn); else fn(); });
-    void listen<{ instanceId: string; code: number | null; crashed: boolean }>("minecraft-exited", event => {
+    void listen<{ instanceId: string; code: number | null; crashed: boolean; cancelled?: boolean }>("minecraft-exited", event => {
       if (!active) return;
-      const { instanceId, code, crashed } = event.payload || {};
+      const { instanceId, code, crashed, cancelled } = event.payload || {};
+      const wasCancelled = Boolean(cancelled) || cancelRequestedRef.current === instanceId;
+      if (cancelRequestedRef.current === instanceId) cancelRequestedRef.current = null;
       mcRunningRef.current = false;
       if (mcStopTimer) { window.clearTimeout(mcStopTimer); mcStopTimer = undefined; }
       setLaunchStatus(prev => (prev && prev.instanceId === instanceId ? null : prev));
-      if (crashed && code !== null && code !== 0) {
+      if (!wasCancelled && crashed && code !== null && code !== 0) {
         showToast(`La instancia cerró con error (código ${code})`, true);
       }
       const curUi = loadUiSettings();
@@ -687,6 +696,27 @@ function App() {
     }
   }, [page, requestedLibraryNonce, requestedCreateNonce]);
 
+  const handleCloseInstance = async (inst: InstanceSummary) => {
+    const isRunning = launchStatus?.instanceId === inst.id && launchStatus.phase === "running";
+    cancelRequestedRef.current = inst.id;
+    setLaunchStatus(prev =>
+      prev && prev.instanceId === inst.id
+        ? { ...prev, label: isRunning ? "Cerrando..." : "Cancelando..." }
+        : prev
+    );
+    try {
+      const hadActive = await invoke<boolean>("force_close_instance", { instanceId: inst.id });
+      if (!hadActive && !isRunning) {
+        if (cancelRequestedRef.current === inst.id) cancelRequestedRef.current = null;
+        setLaunchStatus(prev => (prev && prev.instanceId === inst.id ? null : prev));
+      }
+      showToast(isRunning ? `Cerrando ${inst.name}...` : `Cancelando ${inst.name}...`, true);
+    } catch {
+      if (cancelRequestedRef.current === inst.id) cancelRequestedRef.current = null;
+      setLaunchStatus(prev => (prev && prev.instanceId === inst.id ? null : prev));
+    }
+  };
+
   const handlePlayInstance = async (inst: InstanceSummary) => {
     if (launchingId) return;
     if (
@@ -696,12 +726,13 @@ function App() {
     ) {
       return;
     }
+    if (cancelRequestedRef.current === inst.id) cancelRequestedRef.current = null;
     setLaunchingId(inst.id);
-    const ui = loadUiSettings();
     let unlisten: (() => void) | undefined;
 
     try {
       unlisten = await listen<string>("install-progress", event => {
+        if (cancelRequestedRef.current === inst.id) return;
         const msg = String(event.payload || "").trim();
         if (!msg) return;
         setLaunchStatus(prev =>
@@ -715,14 +746,25 @@ function App() {
         version: inst.version,
         loader: inst.loader
       });
+      if (cancelRequestedRef.current === inst.id) {
+        cancelRequestedRef.current = null;
+        setLaunchStatus(prev => (prev && prev.instanceId === inst.id ? null : prev));
+        return;
+      }
 
       if (!installed) {
         setLaunchStatus({ instanceId: inst.id, phase: "installing", label: "Instalando..." });
         showToast(`Instalando ${inst.loader} ${inst.version}...`, true);
         await invoke<string>("install_instance", {
           version: inst.version,
-          loader: inst.loader
+          loader: inst.loader,
+          instanceId: inst.id
         });
+      }
+      if (cancelRequestedRef.current === inst.id) {
+        cancelRequestedRef.current = null;
+        setLaunchStatus(prev => (prev && prev.instanceId === inst.id ? null : prev));
+        return;
       }
 
       setLaunchStatus({ instanceId: inst.id, phase: "launching", label: "Iniciando Minecraft..." });
@@ -735,26 +777,28 @@ function App() {
         accountType: activeAccount.type,
         accountUuid: activeAccount.uuid ?? null
       });
+      if (cancelRequestedRef.current === inst.id) return;
       setLaunchStatus(prev =>
         prev && prev.instanceId === inst.id && prev.phase === "running"
           ? prev
           : { instanceId: inst.id, phase: "launching", label: "Iniciando..." }
       );
       showToast(result || `Iniciando ${inst.name}...`, true);
-
-      if (ui.launchBehavior === "minimize") {
-        getCurrentWindow().minimize().catch(() => {});
-      } else if (ui.launchBehavior === "hide") {
-        getCurrentWindow().hide().catch(() => {});
-      }
     } catch (error) {
-      setLaunchStatus({ instanceId: inst.id, phase: "error", label: "Error al iniciar" });
-      showToast(`Error al iniciar: ${String(error)}`, true);
-      window.setTimeout(() => {
-        setLaunchStatus(prev =>
-          prev && prev.instanceId === inst.id && prev.phase === "error" ? null : prev
-        );
-      }, 6000);
+      const msg = String(error);
+      const cancelled = cancelRequestedRef.current === inst.id || msg.includes("__NOXEN_CANCELLED__");
+      if (cancelled) {
+        if (cancelRequestedRef.current === inst.id) cancelRequestedRef.current = null;
+        setLaunchStatus(prev => (prev && prev.instanceId === inst.id ? null : prev));
+      } else {
+        setLaunchStatus({ instanceId: inst.id, phase: "error", label: "Error al iniciar" });
+        showToast(`Error al iniciar: ${msg}`, true);
+        window.setTimeout(() => {
+          setLaunchStatus(prev =>
+            prev && prev.instanceId === inst.id && prev.phase === "error" ? null : prev
+          );
+        }, 6000);
+      }
     } finally {
       unlisten?.();
       setLaunchingId(null);
@@ -1138,6 +1182,7 @@ function App() {
                       setSelectedLoader(loader);
                     }}
                     onPlayInstance={handlePlayInstance}
+                    onCloseInstance={handleCloseInstance}
                     onToast={msg => showToast(msg)}
                     launchingId={launchingId}
                     launchStatus={launchStatus}

@@ -618,7 +618,7 @@ pub async fn sync_instance_mods(instance_id: String, app: AppHandle) -> Result<V
     tokio::task::spawn_blocking(move || sync_instance_mods_blocking(instance_id, app)).await.map_err(|e| e.to_string())?
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct JarModMeta {
     mod_id: Option<String>,
     provides_ids: Vec<String>,
@@ -840,7 +840,30 @@ fn inspect_jar_mod_meta(path: &Path) -> JarModMeta {
     meta
 }
 
+fn cached_jar_mod_meta(path: &Path, meta: Option<&fs::Metadata>) -> (JarModMeta, bool) {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, u128, JarModMeta)>>> = OnceLock::new();
+    let Some(m) = meta else { return (inspect_jar_mod_meta(path), false); };
+    let len = m.len();
+    let mt = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((clen, cmt, val)) = guard.get(path) {
+            if *clen == len && *cmt == mt { return (val.clone(), true); }
+        }
+    }
+    let parsed = inspect_jar_mod_meta(path);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(path.to_path_buf(), (len, mt, parsed.clone()));
+    }
+    (parsed, false)
+}
+
 pub(crate) fn sync_instance_mods_blocking(instance_id: String, app: AppHandle) -> Result<Vec<DiskModInfo>, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let t0 = std::time::Instant::now();
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
     let game_dir = instance_game_directory(&minecraft, &instance_id)?;
@@ -850,47 +873,79 @@ pub(crate) fn sync_instance_mods_blocking(instance_id: String, app: AppHandle) -
         ("shaderpacks", "shader"),
         ("datapacks", "datapack"),
     ];
-    let mut results = Vec::new();
+    struct Candidate {
+        path: PathBuf,
+        fname: String,
+        kind: &'static str,
+        enabled: bool,
+        is_mod_jar: bool,
+        meta: Option<fs::Metadata>,
+    }
+    let mut candidates = Vec::new();
     for (dir_name, kind) in subdirs {
         let dir_path = game_dir.join(dir_name);
-        if !dir_path.exists() {
-            continue;
-        }
+        if !dir_path.exists() { continue; }
         for entry in fs::read_dir(&dir_path).map_err(|e| e.to_string())?.flatten() {
             let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
+            if !path.is_file() { continue; }
             let fname = entry.file_name().to_string_lossy().to_string();
             let lower = fname.to_ascii_lowercase();
             let enabled = !lower.ends_with(".disabled");
-            if lower.ends_with(".jar")
-                || lower.ends_with(".zip")
-                || lower.ends_with(".jar.disabled")
-                || lower.ends_with(".zip.disabled")
-            {
-                let sha1 = entry.metadata().ok()
-                    .filter(|m| m.len() <= 67_108_864)
-                    .and_then(|m| cached_sha1(&path, &m))
-                    .filter(|h| !h.is_empty());
-                let jar_meta = if kind == "mod" && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled")) {
-                    inspect_jar_mod_meta(&path)
-                } else {
-                    JarModMeta::default()
-                };
-                results.push(DiskModInfo {
-                    file_name: fname,
-                    content_type: kind.to_string(),
+            let is_jar = lower.ends_with(".jar") || lower.ends_with(".jar.disabled");
+            if is_jar || lower.ends_with(".zip") || lower.ends_with(".zip.disabled") {
+                candidates.push(Candidate {
+                    meta: entry.metadata().ok(),
+                    path,
+                    fname,
+                    kind,
                     enabled,
-                    sha1,
-                    mod_id: jar_meta.mod_id,
-                    provides_ids: jar_meta.provides_ids,
-                    depends_on_ids: jar_meta.depends_on_ids,
-                    is_library_mod: jar_meta.is_library_mod,
+                    is_mod_jar: kind == "mod" && is_jar,
                 });
             }
         }
     }
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8).min(candidates.len().max(1));
+    let next_idx = AtomicUsize::new(0);
+    let hits = AtomicUsize::new(0);
+    let misses = AtomicUsize::new(0);
+    let out: Mutex<Vec<(usize, DiskModInfo)>> = Mutex::new(Vec::with_capacity(candidates.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= candidates.len() { break; }
+                    let item = &candidates[idx];
+                    let sha1 = item.meta.as_ref()
+                        .filter(|m| m.len() <= 67_108_864)
+                        .and_then(|m| cached_sha1(&item.path, m))
+                        .filter(|h| !h.is_empty());
+                    let jar_meta = if item.is_mod_jar {
+                        let (m, hit) = cached_jar_mod_meta(&item.path, item.meta.as_ref());
+                        if hit { hits.fetch_add(1, Ordering::Relaxed); } else { misses.fetch_add(1, Ordering::Relaxed); }
+                        m
+                    } else {
+                        JarModMeta::default()
+                    };
+                    let info = DiskModInfo {
+                        file_name: item.fname.clone(),
+                        content_type: item.kind.to_string(),
+                        enabled: item.enabled,
+                        sha1,
+                        mod_id: jar_meta.mod_id,
+                        provides_ids: jar_meta.provides_ids,
+                        depends_on_ids: jar_meta.depends_on_ids,
+                        is_library_mod: jar_meta.is_library_mod,
+                    };
+                    out.lock().unwrap_or_else(|e| e.into_inner()).push((idx, info));
+                }
+            });
+        }
+    });
+    let mut indexed = out.into_inner().unwrap_or_else(|e| e.into_inner());
+    indexed.sort_by_key(|(idx, _)| *idx);
+    let results: Vec<DiskModInfo> = indexed.into_iter().map(|(_, info)| info).collect();
+    eprintln!("[NOXEN] sync_instance_mods {} -> {} items en {}ms ({} hilos, meta cache hits={}, misses={})", instance_id, results.len(), t0.elapsed().as_millis(), workers, hits.load(Ordering::Relaxed), misses.load(Ordering::Relaxed));
     Ok(results)
 }
 

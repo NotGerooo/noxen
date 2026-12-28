@@ -204,10 +204,11 @@ pub(crate) fn instance_game_directory(minecraft: &Path, instance_id: &str) -> Re
 pub(crate) async fn download_file(client: reqwest::Client, url: String, path: PathBuf, expected_hash: Option<String>) -> Result<(), String> {
     let mut last = String::new();
     for n in 0..4u64 {
-        if n > 0 { tokio::time::sleep(std::time::Duration::from_millis(800 * n)).await; }
+        if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
+        if n > 0 { crate::launch::cancellable_future(tokio::time::sleep(std::time::Duration::from_millis(800 * n))).await?; }
         match download_file_once(client.clone(), url.clone(), path.clone(), expected_hash.clone()).await {
             Ok(()) => return Ok(()),
-            Err(e) => { if e.contains("404") || e.contains("403") { return Err(e); } last = e; }
+            Err(e) => { if e == crate::launch::CANCELLED_ERR || e.contains("404") || e.contains("403") { return Err(e); } last = e; }
         }
     }
     Err(last)
@@ -236,22 +237,35 @@ pub(crate) async fn download_file_once(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    let mut resp = client.get(&url).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
+    let mut resp = crate::launch::cancellable_future(client.get(&url).send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    struct PartCleanup(Option<PathBuf>);
+    impl Drop for PartCleanup {
+        fn drop(&mut self) { if let Some(p) = self.0.take() { let _ = fs::remove_file(p); } }
+    }
     let mut pn = path.as_os_str().to_owned(); pn.push(".part"); let part = PathBuf::from(pn);
+    let mut cleanup = PartCleanup(Some(part.clone()));
     let mut f = fs::File::create(&part).map_err(|e| e.to_string())?;
     let mut h = Sha1::new();
-    while let Some(c) = resp.chunk().await.map_err(|e| e.to_string())? { std::io::Write::write_all(&mut f, &c).map_err(|e| e.to_string())?; h.update(&c); }
+    while let Some(c) = crate::launch::cancellable_future(resp.chunk()).await?.map_err(|e| e.to_string())? {
+        if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
+        std::io::Write::write_all(&mut f, &c).map_err(|e| e.to_string())?;
+        h.update(&c);
+    }
     drop(f);
+    if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
     let got = format!("{:x}", h.finalize());
 
     if let Some(expected) = &expected_hash {
         let actual = got;
         if !actual.eq_ignore_ascii_case(expected) {
-            let _ = fs::remove_file(&part); return Err(format!("SHA-1 fallido: {}", path.display()));
+            return Err(format!("SHA-1 fallido: {}", path.display()));
         }
     }
 
-    fs::rename(&part, &path).map_err(|e| e.to_string())
+    fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    cleanup.0 = None;
+    Ok(())
 }
 
 pub(crate) async fn download_batch(
@@ -264,12 +278,18 @@ pub(crate) async fn download_batch(
     let mut iterator = files.into_iter();
     let mut tasks = tokio::task::JoinSet::new();
 
+    let cancel = crate::launch::current_cancel_flag();
+    if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
     let concurrency = load_launcher_settings(app.clone()).map(|s| s.concurrent_downloads.clamp(1, 24) as usize).unwrap_or(8);
     for _ in 0..concurrency {
         if let Some((url, path, hash)) = iterator.next() {
             let c = client.clone();
+            let flag = cancel.clone();
             tasks.spawn(async move {
-                download_file(c, url, path, hash).await
+                match flag {
+                    Some(f) => crate::launch::CURRENT_CANCEL.scope(f, download_file(c, url, path, hash)).await,
+                    None => download_file(c, url, path, hash).await,
+                }
             });
         }
     }
@@ -277,7 +297,16 @@ pub(crate) async fn download_batch(
     let mut completed = 0;
 
     while let Some(result) = tasks.join_next().await {
-        result.map_err(|e| e.to_string())??;
+        if crate::launch::is_current_cancelled() {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+            return Err(crate::launch::CANCELLED_ERR.into());
+        }
+        if let Err(e) = result.map_err(|e| e.to_string())? {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+            return Err(e);
+        }
         completed += 1;
 
         if completed % 20 == 0 || completed == total {
@@ -287,10 +316,20 @@ pub(crate) async fn download_batch(
             );
         }
 
+        if crate::launch::is_current_cancelled() {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+            return Err(crate::launch::CANCELLED_ERR.into());
+        }
+
         if let Some((url, path, hash)) = iterator.next() {
             let c = client.clone();
+            let flag = cancel.clone();
             tasks.spawn(async move {
-                download_file(c, url, path, hash).await
+                match flag {
+                    Some(f) => crate::launch::CURRENT_CANCEL.scope(f, download_file(c, url, path, hash)).await,
+                    None => download_file(c, url, path, hash).await,
+                }
             });
         }
     }

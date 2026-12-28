@@ -11,6 +11,193 @@ use crate::stores::load_launcher_settings;
 use crate::instances::{flush_instance_playtime, load_instances, record_playtime_session_only};
 use crate::java::{detect_java, ensure_java_for_mc, ensure_java_major, java_exe_major, required_java_for_instance};
 
+pub(crate) const CANCELLED_ERR: &str = "__NOXEN_CANCELLED__";
+
+tokio::task_local! {
+    pub(crate) static CURRENT_CANCEL: std::sync::Arc<std::sync::atomic::AtomicBool>;
+}
+
+struct ActiveEntry {
+    token: u64,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pid: Option<u32>,
+}
+
+static ACTIVE_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static ACTIVE_INSTANCES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, ActiveEntry>>> = std::sync::OnceLock::new();
+
+fn active_instances() -> &'static std::sync::Mutex<std::collections::HashMap<String, ActiveEntry>> {
+    ACTIVE_INSTANCES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(crate) struct ActiveInstanceGuard {
+    instance_id: String,
+    token: u64,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ActiveInstanceGuard {
+    pub(crate) fn token(&self) -> u64 { self.token }
+    pub(crate) fn cancel(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> { self.cancel.clone() }
+    pub(crate) fn is_cancelled(&self) -> bool { self.cancel.load(std::sync::atomic::Ordering::SeqCst) }
+}
+
+impl Drop for ActiveInstanceGuard {
+    fn drop(&mut self) {
+        let mut map = active_instances().lock().unwrap_or_else(|e| e.into_inner());
+        if map.get(&self.instance_id).map(|e| e.token) == Some(self.token) {
+            map.remove(&self.instance_id);
+        }
+    }
+}
+
+pub(crate) fn begin_active_instance(instance_id: &str) -> ActiveInstanceGuard {
+    let token = ACTIVE_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut map = active_instances().lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(instance_id.to_string(), ActiveEntry { token, cancel: cancel.clone(), pid: None });
+    ActiveInstanceGuard { instance_id: instance_id.to_string(), token, cancel }
+}
+
+pub(crate) fn register_active_pid(instance_id: &str, token: u64, pid: u32) -> bool {
+    let mut map = active_instances().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = map.get_mut(instance_id) {
+        if entry.token == token {
+            if entry.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
+            entry.pid = Some(pid);
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn clear_active_pid(instance_id: &str, token: u64) {
+    let mut map = active_instances().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = map.get_mut(instance_id) {
+        if entry.token == token { entry.pid = None; }
+    }
+}
+
+pub(crate) fn current_cancel_flag() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+    CURRENT_CANCEL.try_with(Clone::clone).ok()
+}
+
+pub(crate) fn is_current_cancelled() -> bool {
+    CURRENT_CANCEL.try_with(|f| f.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false)
+}
+
+pub(crate) async fn cancellable_future<F, T>(fut: F) -> Result<T, String>
+where F: std::future::Future<Output = T> {
+    let Some(flag) = current_cancel_flag() else { return Ok(fut.await); };
+    if flag.load(std::sync::atomic::Ordering::SeqCst) { return Err(CANCELLED_ERR.into()); }
+    let mut fut = std::pin::pin!(fut);
+    let mut tick = std::pin::pin!(tokio::time::sleep(std::time::Duration::from_millis(120)));
+    std::future::poll_fn(|cx| {
+        if flag.load(std::sync::atomic::Ordering::SeqCst) {
+            return std::task::Poll::Ready(Err(CANCELLED_ERR.to_string()));
+        }
+        if let std::task::Poll::Ready(res) = fut.as_mut().poll(cx) {
+            return std::task::Poll::Ready(Ok(res));
+        }
+        if tick.as_mut().poll(cx).is_ready() {
+            if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                return std::task::Poll::Ready(Err(CANCELLED_ERR.to_string()));
+            }
+            tick.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_millis(120));
+            let _ = tick.as_mut().poll(cx);
+        }
+        std::task::Poll::Pending
+    }).await
+}
+
+pub(crate) fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x08000000).status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+}
+
+fn run_command_cancellable(
+    mut command: Command,
+    instance_id: Option<&str>,
+    token: Option<u64>,
+    cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    capture_output: bool,
+    err_prefix: &str,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String> {
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) { return Err(CANCELLED_ERR.into()); }
+    if capture_output {
+        command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    }
+    let mut child = command.spawn().map_err(|e| format!("{err_prefix}: {e}"))?;
+    let pid = child.id();
+    let registered = match (instance_id, token) {
+        (Some(id), Some(tok)) => register_active_pid(id, tok, pid),
+        _ => true,
+    };
+    if !registered || cancel.load(std::sync::atomic::Ordering::SeqCst) {
+        kill_process_tree(pid);
+        let _ = child.wait();
+        if let (Some(id), Some(tok)) = (instance_id, token) { clear_active_pid(id, tok); }
+        return Err(CANCELLED_ERR.into());
+    }
+    let out_reader = child.stdout.take().map(|mut s| std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut s, &mut buf);
+        buf
+    }));
+    let err_reader = child.stderr.take().map(|mut s| std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut s, &mut buf);
+        buf
+    }));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    kill_process_tree(pid);
+                    let _ = child.wait();
+                    if let (Some(id), Some(tok)) = (instance_id, token) { clear_active_pid(id, tok); }
+                    return Err(CANCELLED_ERR.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            Err(e) => {
+                if let (Some(id), Some(tok)) = (instance_id, token) { clear_active_pid(id, tok); }
+                return Err(format!("{err_prefix}: {e}"));
+            }
+        }
+    };
+    if let (Some(id), Some(tok)) = (instance_id, token) { clear_active_pid(id, tok); }
+    let stdout = out_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = err_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) { return Err(CANCELLED_ERR.into()); }
+    Ok((status, stdout, stderr))
+}
+
+#[tauri::command]
+pub fn force_close_instance(instance_id: String) -> Result<bool, String> {
+    let pid_to_kill = {
+        let map = active_instances().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = map.get(&instance_id) {
+            entry.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            entry.pid
+        } else {
+            return Ok(false);
+        }
+    };
+    if let Some(pid) = pid_to_kill { kill_process_tree(pid); }
+    Ok(true)
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn is_minecraft_window_ready(target_pid: u32) -> bool {
     use std::ffi::c_void;
@@ -115,6 +302,10 @@ pub async fn get_minecraft_versions(client: tauri::State<'_, reqwest::Client>) -
 
 #[tauri::command]
 pub async fn install_vanilla(version: String, app: AppHandle) -> Result<String, String> {
+    install_vanilla_inner(version, app).await
+}
+
+async fn install_vanilla_inner(version: String, app: AppHandle) -> Result<String, String> {
     let client = app.state::<reqwest::Client>().inner().clone();
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let minecraft = root.join(".minecraft");
@@ -122,11 +313,9 @@ pub async fn install_vanilla(version: String, app: AppHandle) -> Result<String, 
 
     let _ = app.emit("install-progress", "Consultando Minecraft...");
 
-    let manifest: serde_json::Value = client
-        .get("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json")
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
+    let manifest_resp = cancellable_future(client.get("https://launchermeta.mojang.com/mc/game/version_manifest_v2.json").send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    let manifest: serde_json::Value = cancellable_future(manifest_resp.json()).await?.map_err(|e| e.to_string())?;
 
     let entry = manifest["versions"].as_array()
         .and_then(|v| v.iter().find(|v| v["id"].as_str() == Some(&version)))
@@ -134,29 +323,29 @@ pub async fn install_vanilla(version: String, app: AppHandle) -> Result<String, 
 
     let metadata_url = entry["url"].as_str().ok_or("URL no disponible")?;
 
-    let metadata: serde_json::Value = client.get(metadata_url)
-        .send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
+    let metadata_resp = cancellable_future(client.get(metadata_url).send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    let metadata: serde_json::Value = cancellable_future(metadata_resp.json()).await?.map_err(|e| e.to_string())?;
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let version_dir = minecraft.join("versions").join(&version);
     fs::create_dir_all(&version_dir).map_err(|e| e.to_string())?;
-
-    fs::write(
-        version_dir.join(format!("{version}.json")),
-        serde_json::to_vec_pretty(&metadata).map_err(|e| e.to_string())?
-    ).map_err(|e| e.to_string())?;
+    let json_path = version_dir.join(format!("{version}.json"));
+    let json_part = version_dir.join(format!("{version}.json.part"));
+    let json_bytes = serde_json::to_vec_pretty(&metadata).map_err(|e| e.to_string())?;
+    fs::write(&json_part, json_bytes).map_err(|e| e.to_string())?;
+    if is_current_cancelled() { let _ = fs::remove_file(&json_part); return Err(CANCELLED_ERR.into()); }
+    fs::rename(&json_part, &json_path).map_err(|e| { let _ = fs::remove_file(&json_part); e.to_string() })?;
 
     let client_info = &metadata["downloads"]["client"];
     let client_url = client_info["url"].as_str().ok_or("Cliente no disponible")?;
     let client_hash = client_info["sha1"].as_str().map(String::from);
+    let client_jar = version_dir.join(format!("{version}.jar"));
 
-    download_file(
-        client.clone(),
-        client_url.to_string(),
-        version_dir.join(format!("{version}.jar")),
-        client_hash,
-    ).await?;
+    if let Err(e) = download_file(client.clone(), client_url.to_string(), client_jar.clone(), client_hash).await {
+        if e == CANCELLED_ERR && !client_jar.exists() { let _ = fs::remove_file(&json_path); }
+        return Err(e);
+    }
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let _ = app.emit("install-progress", "Preparando librerías...");
 
@@ -183,6 +372,7 @@ pub async fn install_vanilla(version: String, app: AppHandle) -> Result<String, 
     }
 
     download_batch(&client, &app, library_files, "Librerías").await?;
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let _ = app.emit("install-progress", "Preparando recursos...");
 
@@ -228,6 +418,7 @@ pub async fn install_vanilla(version: String, app: AppHandle) -> Result<String, 
     }
 
     download_batch(&client, &app, asset_files, "Recursos").await?;
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let _ = app.emit("install-progress", "Descarga completada");
     Ok(format!("Minecraft {} descargado correctamente", version))
@@ -237,12 +428,20 @@ pub async fn install_vanilla(version: String, app: AppHandle) -> Result<String, 
 pub async fn install_instance(
     version: String,
     loader: String,
+    instance_id: Option<String>,
     app: AppHandle,
 ) -> Result<String, String> {
+    let _guard = instance_id.as_deref().filter(|s| !s.is_empty()).map(begin_active_instance);
+    let cancel = _guard.as_ref().map(|g| g.cancel()).unwrap_or_else(|| std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let inst_id_opt = instance_id.filter(|s| !s.is_empty());
+    let inst_tok_opt = _guard.as_ref().map(|g| g.token());
+    let cancel_inner = cancel.clone();
+    CURRENT_CANCEL.scope(cancel, async move {
     let loader = loader.to_lowercase();
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     if loader == "vanilla" {
-        return install_vanilla(version, app).await;
+        return install_vanilla_inner(version, app).await;
     }
 
     let client = app.state::<reqwest::Client>().inner().clone();
@@ -257,18 +456,16 @@ pub async fn install_instance(
     let base_jar = base_dir.join(format!("{version}.jar"));
 
     if !base_json.exists() || !base_jar.exists() {
-        install_vanilla(version.clone(), app.clone()).await?;
+        install_vanilla_inner(version.clone(), app.clone()).await?;
     }
+    if is_current_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let _ = app.emit("install-progress", format!("Buscando instalador de {}...", loader));
 
     let (url, filename, mode) = match loader.as_str() {
         "fabric" => {
-            let data: serde_json::Value = client
-                .get("https://meta.fabricmc.net/v2/versions/installer")
-                .send().await.map_err(|e| e.to_string())?
-                .error_for_status().map_err(|e| e.to_string())?
-                .json().await.map_err(|e| e.to_string())?;
+            let resp = cancellable_future(client.get("https://meta.fabricmc.net/v2/versions/installer").send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+            let data: serde_json::Value = cancellable_future(resp.json()).await?.map_err(|e| e.to_string())?;
             let installer = data.as_array()
                 .and_then(|v| v.iter().find(|x| x["stable"].as_bool() == Some(true)).or_else(|| v.first()))
                 .ok_or("No se encontró una versión del instalador Fabric")?;
@@ -280,11 +477,8 @@ pub async fn install_instance(
             )
         }
         "quilt" => {
-            let data: serde_json::Value = client
-                .get("https://meta.quiltmc.org/v3/versions/installer")
-                .send().await.map_err(|e| e.to_string())?
-                .error_for_status().map_err(|e| e.to_string())?
-                .json().await.map_err(|e| e.to_string())?;
+            let resp = cancellable_future(client.get("https://meta.quiltmc.org/v3/versions/installer").send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+            let data: serde_json::Value = cancellable_future(resp.json()).await?.map_err(|e| e.to_string())?;
             let installer = data.as_array()
                 .and_then(|v| v.first())
                 .ok_or("No se encontró una versión del instalador Quilt")?;
@@ -296,11 +490,8 @@ pub async fn install_instance(
             )
         }
         "forge" => {
-            let data: serde_json::Value = client
-                .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
-                .send().await.map_err(|e| e.to_string())?
-                .error_for_status().map_err(|e| e.to_string())?
-                .json().await.map_err(|e| e.to_string())?;
+            let resp = cancellable_future(client.get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json").send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+            let data: serde_json::Value = cancellable_future(resp.json()).await?.map_err(|e| e.to_string())?;
             let promos = data["promos"].as_object()
                 .ok_or("No se pudieron consultar las versiones de Forge")?;
             let recommended = format!("{version}-recommended");
@@ -318,11 +509,8 @@ pub async fn install_instance(
         }
         "neoforge" => {
             let prefix = version.strip_prefix("1.").unwrap_or(&version);
-            let data: serde_json::Value = client
-                .get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge")
-                .send().await.map_err(|e| e.to_string())?
-                .error_for_status().map_err(|e| e.to_string())?
-                .json().await.map_err(|e| e.to_string())?;
+            let resp = cancellable_future(client.get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge").send()).await?.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+            let data: serde_json::Value = cancellable_future(resp.json()).await?.map_err(|e| e.to_string())?;
             let versions = data.as_array()
                 .or_else(|| data["versions"].as_array())
                 .ok_or("No se pudieron consultar las versiones de NeoForge")?;
@@ -375,15 +563,17 @@ pub async fn install_instance(
         command.arg("--installClient").arg(&minecraft);
     }
 
-    let output = tokio::task::spawn_blocking(move || command.output())
+    let err_prefix = format!("No se pudo ejecutar Java para instalar {loader}");
+    let (status, stdout, stderr) = tokio::task::spawn_blocking(move || {
+        run_command_cancellable(command, inst_id_opt.as_deref(), inst_tok_opt, &cancel_inner, true, &err_prefix)
+    })
         .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("No se pudo ejecutar Java para instalar {loader}: {e}"))?;
+        .map_err(|e| e.to_string())??;
 
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
+    if !status.success() {
+        let error = String::from_utf8_lossy(&stderr);
         let details = if error.trim().is_empty() {
-            String::from_utf8_lossy(&output.stdout).to_string()
+            String::from_utf8_lossy(&stdout).to_string()
         } else {
             error.to_string()
         };
@@ -393,6 +583,7 @@ pub async fn install_instance(
     let _ = app.emit("install-progress", "Instalación completada");
 
     Ok(format!("{loader} para Minecraft {version} instalado correctamente"))
+    }).await
 }
 
 pub(crate) fn library_allowed(library: &serde_json::Value) -> bool {
@@ -641,9 +832,12 @@ pub async fn launch_instance(
     account_uuid: Option<String>,
     app: AppHandle,
 ) -> Result<String, String> {
+    let guard = begin_active_instance(&instance_id);
+    let cancel = guard.cancel();
+    CURRENT_CANCEL.scope(cancel, async move {
     let is_microsoft = account_type.as_deref() == Some("microsoft");
     let (username, auth_uuid, auth_token, auth_user_type) = if is_microsoft {
-        let sess = crate::ms_auth::ensure_launch_session(&app, account_uuid.as_deref()).await?;
+        let sess = cancellable_future(crate::ms_auth::ensure_launch_session(&app, account_uuid.as_deref())).await??;
         (sess.username, sess.uuid.replace('-', ""), sess.access_token, "msa".to_string())
     } else {
         let clean = username.trim().to_string();
@@ -797,9 +991,11 @@ pub async fn launch_instance(
 
     let _ = app.emit("install-progress", "Comprobando dependencias...");
     download_batch(&client, &app, downloads, "Dependencias").await?;
+    if guard.is_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let natives_dir = profile_dir.join("natives");
     extract_natives(&native_jars, &natives_dir)?;
+    if guard.is_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     classpath.push(base_jar);
 
@@ -899,7 +1095,10 @@ pub async fn launch_instance(
     let _ = ensure_csl_config(&game_directory);
     let mut use_agent = loader.eq_ignore_ascii_case("vanilla");
     if !use_agent {
-        let _ = ensure_csl_mod(&game_directory, &loader, &version, &client).await;
+        match cancellable_future(ensure_csl_mod(&game_directory, &loader, &version, &client)).await {
+            Ok(_) => {}
+            Err(e) => return Err(e),
+        }
         let has_csl = fs::read_dir(game_directory.join("mods")).ok().into_iter().flatten().flatten().any(|e| {
             let n = e.file_name().to_string_lossy().to_ascii_lowercase();
             n.contains("customskinloader") && n.ends_with(".jar")
@@ -1022,10 +1221,38 @@ pub async fn launch_instance(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(launcher_settings.pre_launch_hook.trim());
+    if guard.is_cancelled() { return Err(CANCELLED_ERR.into()); }
     if !pre_hook.is_empty() {
         let _ = app.emit("install-progress", "Ejecutando Pre-launch hook...");
-        run_hook_command(pre_hook, &game_directory)?;
+        let hook_line = pre_hook.to_string();
+        let hook_dir = game_directory.clone();
+        let hook_id = instance_id.clone();
+        let hook_tok = guard.token();
+        let hook_cancel = guard.cancel();
+        tokio::task::spawn_blocking(move || {
+            let mut cmd = if cfg!(target_os = "windows") {
+                let mut c = Command::new("cmd");
+                c.args(["/C", &hook_line]);
+                c
+            } else {
+                let mut c = Command::new("sh");
+                c.args(["-c", &hook_line]);
+                c
+            };
+            cmd.current_dir(&hook_dir);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let (status, _, _) = run_command_cancellable(cmd, Some(&hook_id), Some(hook_tok), &hook_cancel, false, "Error ejecutando hook")?;
+            if !status.success() {
+                return Err(format!("El hook finalizó con código {:?}", status.code()));
+            }
+            Ok(())
+        }).await.map_err(|e| e.to_string())??;
     }
+    if guard.is_cancelled() { return Err(CANCELLED_ERR.into()); }
 
     let post_hook = inst_cfg
         .as_ref()
@@ -1054,12 +1281,20 @@ pub async fn launch_instance(
         .unwrap_or(0);
     let spawn_instant = std::time::Instant::now();
     let started_unix = unix_now_secs();
+    if guard.is_cancelled() { return Err(CANCELLED_ERR.into()); }
     let mut child = command.spawn().map_err(|e| format!("No se pudo iniciar Minecraft: {e}"))?;
     let child_pid = child.id();
+    if !register_active_pid(&instance_id, guard.token(), child_pid) || guard.is_cancelled() {
+        kill_process_tree(child_pid);
+        let _ = child.wait();
+        return Err(CANCELLED_ERR.into());
+    }
     let app_handle = app.clone();
     let watched_id = instance_id.clone();
     let watched_dir = game_directory.clone();
     std::thread::spawn(move || {
+        let guard = guard;
+        let mut kill_sent = false;
         flush_instance_playtime(&app_handle, &watched_id, 0);
         let _ = app_handle.emit("playtime-updated", ());
         let mut running_emitted = false;
@@ -1068,7 +1303,11 @@ pub async fn launch_instance(
             match child.try_wait() {
                 Ok(Some(s)) => break Ok(s),
                 Ok(None) => {
-                    if !running_emitted {
+                    if guard.is_cancelled() && !kill_sent {
+                        kill_process_tree(child_pid);
+                        kill_sent = true;
+                    }
+                    if !running_emitted && !guard.is_cancelled() {
                         let win_ready = is_minecraft_window_ready(child_pid);
                         let log_ready = has_minecraft_log_ready(&watched_dir, &mut log_offset);
                         if win_ready || log_ready {
@@ -1088,13 +1327,15 @@ pub async fn launch_instance(
                             let _ = app_handle.emit("playtime-updated", ());
                         }
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(350));
+                    std::thread::sleep(std::time::Duration::from_millis(200));
                 }
                 Err(e) => break Err(e),
             }
         };
+        let cancelled = guard.is_cancelled();
+        drop(guard);
         let elapsed_secs = spawn_instant.elapsed().as_secs();
-        if !post_hook.is_empty() {
+        if !cancelled && !post_hook.is_empty() {
             let _ = run_hook_command(&post_hook, &watched_dir);
         }
         let (code, crashed) = match exit_status {
@@ -1118,7 +1359,8 @@ pub async fn launch_instance(
             serde_json::json!({
                 "instanceId": watched_id,
                 "code": code,
-                "crashed": crashed,
+                "crashed": crashed && !cancelled,
+                "cancelled": cancelled,
                 "playTimeSecs": recorded_secs
             }),
         );
@@ -1133,6 +1375,7 @@ pub async fn launch_instance(
     });
 
     Ok(format!("Minecraft se está iniciando con el usuario {username}."))
+    }).await
 }
 
 pub(crate) async fn ensure_csl_mod(game_dir: &Path, loader: &str, mc_version: &str, client: &reqwest::Client) -> Result<(), String> {

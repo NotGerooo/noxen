@@ -24,11 +24,38 @@ pub struct NoxenPackFile {
     pub enabled: bool,
 }
 
+pub(crate) const MAX_LOCAL_MOD_BYTES: u64 = 52_428_800;
+
 pub struct NoxenV2ImportResult {
     pub content_metadata: Option<serde_json::Value>,
     pub modpack_meta: Option<serde_json::Value>,
     pub failed_files: Vec<ImportFailedItem>,
     pub manual_downloads: Vec<ImportManualItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalModCandidate {
+    pub file_name: String,
+    pub path: String,
+    pub sha1: String,
+    pub size: u64,
+    pub enabled: bool,
+    pub too_large: bool,
+    pub supported: bool,
+    pub reason: Option<String>,
+}
+
+pub(crate) struct LocalModUploadSpec {
+    pub file: NoxenPackFile,
+    pub abs_path: PathBuf,
+    pub file_name: String,
+}
+
+pub(crate) struct LocalModAuth {
+    pub supabase_url: String,
+    pub api_key: String,
+    pub access_token: String,
+    pub owner_id: String,
 }
 
 struct ScannedLocalFile {
@@ -293,21 +320,21 @@ async fn resolve_noxen_v2_files(game_dir: &Path, content_metadata: Option<serde_
         let mut modrinth_map: HashMap<String, (String, String)> = HashMap::new();
         let all_hashes: Vec<String> = scanned.iter().map(|s| s.sha1.clone()).collect();
         for chunk in all_hashes.chunks(150) {
-            if let Ok(resp) = client
+            let resp = client
                 .post("https://api.modrinth.com/v2/version_files")
                 .header("User-Agent", concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
                 .json(&serde_json::json!({ "hashes": chunk, "algorithm": "sha1" }))
                 .send()
                 .await
-            {
-                if resp.status().is_success() {
-                    if let Ok(map) = resp.json::<HashMap<String, serde_json::Value>>().await {
-                        for (h, val) in map {
-                            if let (Some(pid), Some(vid)) = (val["project_id"].as_str(), val["id"].as_str()) {
-                                modrinth_map.insert(h.to_ascii_lowercase(), (pid.to_string(), vid.to_string()));
-                            }
-                        }
-                    }
+                .map_err(|e| format!("No se pudo consultar Modrinth. Se cancela para no tratar mods como locales: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Modrinth respondió HTTP {}. Se cancela para no tratar mods como locales.", resp.status()));
+            }
+            let map = resp.json::<HashMap<String, serde_json::Value>>().await
+                .map_err(|e| format!("Respuesta inválida de Modrinth: {e}"))?;
+            for (h, val) in map {
+                if let (Some(pid), Some(vid)) = (val["project_id"].as_str(), val["id"].as_str()) {
+                    modrinth_map.insert(h.to_ascii_lowercase(), (pid.to_string(), vid.to_string()));
                 }
             }
         }
@@ -367,43 +394,32 @@ async fn resolve_noxen_v2_files(game_dir: &Path, content_metadata: Option<serde_
         let mut cf_verified_by_sha: HashMap<String, (String, String)> = HashMap::new();
         if !candidate_cf_ids.is_empty() {
             let batch_url = format!("{}/mods/files", cf_base_url(&api_key));
-            let mut api_ok = false;
             for chunk in candidate_cf_ids.chunks(100) {
-                if let Ok(resp) = cf_apply_auth(
+                let resp = cf_apply_auth(
                     client.post(&batch_url).json(&serde_json::json!({ "fileIds": chunk })),
                     &api_key,
                 )
                 .send()
                 .await
-                {
-                    if resp.status().is_success() {
-                        if let Ok(body) = resp.json::<serde_json::Value>().await {
-                            api_ok = true;
-                            if let Some(items) = body["data"].as_array() {
-                                for it in items {
-                                    let fid = it["id"].as_u64();
-                                    let mid = it["modId"].as_u64();
-                                    let sha = it["hashes"].as_array().and_then(|hs| {
-                                        hs.iter()
-                                            .find(|h| h["algo"].as_u64() == Some(1))
-                                            .and_then(|h| h["value"].as_str())
-                                            .map(|s| s.to_ascii_lowercase())
-                                    });
-                                    if let (Some(fid), Some(mid), Some(sha)) = (fid, mid, sha) {
-                                        cf_verified_by_sha.insert(sha, (mid.to_string(), fid.to_string()));
-                                    }
-                                }
-                            }
-                        }
-                    }
+                .map_err(|e| format!("No se pudo consultar CurseForge. Se cancela para no tratar mods como locales: {e}"))?;
+                if !resp.status().is_success() {
+                    return Err(format!("CurseForge respondió HTTP {}. Se cancela para no tratar mods como locales.", resp.status()));
                 }
-            }
-            if !api_ok {
-                for c in &cf_entries {
-                    if let Some(ref sha) = c.sha1 {
-                        cf_verified_by_sha
-                            .entry(sha.clone())
-                            .or_insert_with(|| (c.project_id.clone(), c.file_id.to_string()));
+                let body = resp.json::<serde_json::Value>().await
+                    .map_err(|e| format!("Respuesta inválida de CurseForge: {e}"))?;
+                let items = body["data"].as_array()
+                    .ok_or_else(|| "Respuesta de CurseForge sin campo data. Se cancela para no tratar mods como locales.".to_string())?;
+                for it in items {
+                    let fid = it["id"].as_u64();
+                    let mid = it["modId"].as_u64();
+                    let sha = it["hashes"].as_array().and_then(|hs| {
+                        hs.iter()
+                            .find(|h| h["algo"].as_u64() == Some(1))
+                            .and_then(|h| h["value"].as_str())
+                            .map(|s| s.to_ascii_lowercase())
+                    });
+                    if let (Some(fid), Some(mid), Some(sha)) = (fid, mid, sha) {
+                        cf_verified_by_sha.insert(sha, (mid.to_string(), fid.to_string()));
                     }
                 }
             }
@@ -482,18 +498,69 @@ fn try_fast_manifest_from_meta(game_dir: &Path, content_metadata: &Option<serde_
     Some(out)
 }
 
-pub(crate) async fn build_shared_manifest_v2(inst: &Instance, game_dir: &Path, content_metadata: Option<serde_json::Value>, modpack_meta: Option<serde_json::Value>, api_key: Option<String>, app: &AppHandle) -> Result<(serde_json::Value, usize, usize), String> {
-    let (manifest_files, unlinked_count) = if let Some(fast) = try_fast_manifest_from_meta(game_dir, &content_metadata) {
-        (fast, 0usize)
-    } else {
-        let (mf, unl) = resolve_noxen_v2_files(game_dir, content_metadata, false, api_key, app).await?;
-        (mf, unl.len())
-    };
-    let linked_mods = manifest_files.iter().filter(|f| f.file_type == "mod").count();
-    let loader_version = detect_loader_version(game_dir, &modpack_meta);
+pub(crate) fn is_valid_local_mod_path(rel: &str) -> bool {
+    if !is_safe_rel_path(rel) || rel.contains("/.") { return false; }
+    let Some(name) = rel.strip_prefix("mods/") else { return false; };
+    !name.is_empty() && !name.contains('/') && name.to_ascii_lowercase().ends_with(".jar")
+}
+
+pub(crate) async fn classify_shared_files_v2(
+    game_dir: &Path,
+    content_metadata: Option<serde_json::Value>,
+    api_key: Option<String>,
+    app: &AppHandle,
+) -> Result<(Vec<NoxenPackFile>, Vec<LocalModUploadSpec>, Vec<LocalModCandidate>, Vec<LocalModCandidate>), String> {
+    if let Some(fast) = try_fast_manifest_from_meta(game_dir, &content_metadata) {
+        return Ok((fast, Vec::new(), Vec::new(), Vec::new()));
+    }
+    let (manifest_files, bundled) = resolve_noxen_v2_files(game_dir, content_metadata, false, api_key, app).await?;
+    let mut local_uploads = Vec::new();
+    let mut oversized = Vec::new();
+    let mut skipped_other = Vec::new();
+    for b in bundled {
+        let sha_low = b.sha1.to_ascii_lowercase();
+        let is_mod_jar = b.file_type == "mod" && is_valid_local_mod_path(&b.clean_rel);
+        if !is_mod_jar {
+            skipped_other.push(LocalModCandidate {
+                file_name: b.file_name, path: b.clean_rel, sha1: sha_low, size: b.size, enabled: b.enabled,
+                too_large: false, supported: false, reason: Some("Solo se suben mods/*.jar locales".into()),
+            });
+            continue;
+        }
+        if b.size == 0 {
+            skipped_other.push(LocalModCandidate {
+                file_name: b.file_name, path: b.clean_rel, sha1: sha_low, size: 0, enabled: b.enabled,
+                too_large: false, supported: false, reason: Some("Archivo vacío".into()),
+            });
+            continue;
+        }
+        if b.size > MAX_LOCAL_MOD_BYTES {
+            oversized.push(LocalModCandidate {
+                file_name: b.file_name, path: b.clean_rel, sha1: sha_low, size: b.size, enabled: b.enabled,
+                too_large: true, supported: false, reason: Some("Supera el límite de 50 MB".into()),
+            });
+            continue;
+        }
+        let pf = NoxenPackFile {
+            path: b.clean_rel,
+            file_type: "mod".into(),
+            source: "local".into(),
+            project_id: "local".into(),
+            file_id: sha_low.clone(),
+            sha1: sha_low,
+            size: b.size,
+            enabled: b.enabled,
+        };
+        local_uploads.push(LocalModUploadSpec { file: pf, abs_path: b.abs_path, file_name: b.file_name });
+    }
+    Ok((manifest_files, local_uploads, oversized, skipped_other))
+}
+
+pub(crate) fn build_manifest_json_v2(inst: &Instance, game_dir: &Path, modpack_meta: &Option<serde_json::Value>, manifest_files: &[NoxenPackFile]) -> serde_json::Value {
+    let loader_version = detect_loader_version(game_dir, modpack_meta);
     let mut manifest = serde_json::json!({ "format": "noxen-instance", "format_version": 2, "name": inst.name.trim(), "version": inst.version.trim(), "loader": inst.loader.trim(), "icon_preset": inst.icon_preset, "files": manifest_files, "exported_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) });
     if let Some(lv) = loader_version { manifest["loader_version"] = serde_json::Value::String(lv); }
-    Ok((manifest, linked_mods, unlinked_count))
+    manifest
 }
 
 pub(crate) async fn export_instance_noxen_v2(
@@ -724,7 +791,83 @@ pub(crate) async fn import_noxen_v2(archive_src: &Path, game_directory: &Path, m
     import_noxen_v2_manifest_only(game_directory, meta, api_key, app).await
 }
 
+async fn download_local_mod_verified(client: reqwest::Client, auth: &LocalModAuth, pf: NoxenPackFile, dest_path: PathBuf) -> Result<serde_json::Value, ImportFailedItem> {
+    let display_name = Path::new(&pf.path).file_name().and_then(|n| n.to_str()).unwrap_or(&pf.path).to_string();
+    let sha = pf.file_id.to_ascii_lowercase();
+    if pf.project_id != "local" || !is_valid_local_mod_path(&pf.path) || sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) || !pf.sha1.eq_ignore_ascii_case(&sha) {
+        return Err(ImportFailedItem { name: display_name, path: pf.path, reason: "Entrada local inválida".into() });
+    }
+    if pf.size == 0 || pf.size > MAX_LOCAL_MOD_BYTES {
+        return Err(ImportFailedItem { name: display_name, path: pf.path, reason: "Mod local fuera del límite de 50 MB".into() });
+    }
+    let url = format!("{}/storage/v1/object/authenticated/shared-mods/{}/{}.jar", auth.supabase_url.trim_end_matches('/'), auth.owner_id, sha);
+    let mut resp = match client.get(&url).header("apikey", &auth.api_key).bearer_auth(&auth.access_token).send().await {
+        Ok(r) => r,
+        Err(e) => return Err(ImportFailedItem { name: display_name, path: pf.path, reason: format!("Error de red: {e}") }),
+    };
+    if resp.status().is_redirection() || !resp.status().is_success() {
+        return Err(ImportFailedItem { name: display_name, path: pf.path, reason: format!("Noxen Storage respondió HTTP {}", resp.status()) });
+    }
+    if let Some(parent) = dest_path.parent() { let _ = fs::create_dir_all(parent); }
+    struct PartCleanup(Option<PathBuf>);
+    impl Drop for PartCleanup { fn drop(&mut self) { if let Some(p) = self.0.take() { let _ = fs::remove_file(p); } } }
+    let mut pn = dest_path.as_os_str().to_owned(); pn.push(".part");
+    let part = PathBuf::from(pn);
+    let mut cleanup = PartCleanup(Some(part.clone()));
+    let mut f = match fs::File::create(&part) {
+        Ok(file) => file,
+        Err(e) => return Err(ImportFailedItem { name: display_name, path: pf.path, reason: e.to_string() }),
+    };
+    let mut hasher = Sha1::new();
+    let mut written: u64 = 0;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                written = written.saturating_add(chunk.len() as u64);
+                if written > MAX_LOCAL_MOD_BYTES {
+                    return Err(ImportFailedItem { name: display_name, path: pf.path, reason: "Descarga excede 50 MB".into() });
+                }
+                if let Err(e) = f.write_all(&chunk) {
+                    return Err(ImportFailedItem { name: display_name, path: pf.path, reason: e.to_string() });
+                }
+                hasher.update(&chunk);
+            }
+            Ok(None) => break,
+            Err(e) => return Err(ImportFailedItem { name: display_name, path: pf.path, reason: e.to_string() }),
+        }
+    }
+    drop(f);
+    let actual_sha = format!("{:x}", hasher.finalize());
+    if !actual_sha.eq_ignore_ascii_case(&sha) {
+        return Err(ImportFailedItem { name: display_name, path: pf.path, reason: "SHA-1 del mod local no coincide".into() });
+    }
+    if let Err(e) = fs::rename(&part, &dest_path) {
+        return Err(ImportFailedItem { name: display_name, path: pf.path, reason: e.to_string() });
+    }
+    cleanup.0 = None;
+    let fname = dest_path.file_name().and_then(|n| n.to_str()).unwrap_or(&display_name).to_string();
+    Ok(serde_json::json!({
+        "id": format!("nx-local-{sha}"),
+        "projectId": "local",
+        "curseforgeId": serde_json::Value::Null,
+        "versionId": sha,
+        "source": "local",
+        "name": display_name.trim_end_matches(".jar"),
+        "author": "Local",
+        "versionLabel": "Local (NOXEN)",
+        "fileName": fname,
+        "enabled": pf.enabled,
+        "type": "mod",
+        "iconUrl": serde_json::Value::Null,
+        "sha1": actual_sha
+    }))
+}
+
 pub(crate) async fn import_noxen_v2_manifest_only(game_directory: &Path, meta: &serde_json::Value, api_key: &Option<String>, app: &AppHandle) -> Result<NoxenV2ImportResult, String> {
+    import_noxen_v2_manifest_only_with_auth(game_directory, meta, api_key, None, app).await
+}
+
+pub(crate) async fn import_noxen_v2_manifest_only_with_auth(game_directory: &Path, meta: &serde_json::Value, api_key: &Option<String>, local_auth: Option<LocalModAuth>, app: &AppHandle) -> Result<NoxenV2ImportResult, String> {
     let mut failed_files: Vec<ImportFailedItem> = Vec::new();
     let mut manual_downloads: Vec<ImportManualItem> = Vec::new();
     let mut content_items: Vec<serde_json::Value> = Vec::new();
@@ -957,13 +1100,44 @@ pub(crate) async fn import_noxen_v2_manifest_only(game_directory: &Path, meta: &
         }
     }
 
+    let local_files: Vec<NoxenPackFile> = pack_files.iter().filter(|f| f.source == "local").cloned().collect();
     for pf in &pack_files {
-        if pf.source != "modrinth" && pf.source != "curseforge" {
+        if pf.source != "modrinth" && pf.source != "curseforge" && pf.source != "local" {
             failed_files.push(ImportFailedItem {
                 name: pf.path.clone(),
                 path: pf.path.clone(),
                 reason: format!("Origen no soportado: {}", pf.source),
             });
+        }
+    }
+    if !local_files.is_empty() {
+        if let Some(auth) = local_auth {
+            let local_client = reqwest::Client::builder()
+                .user_agent(concat!("NOXEN/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
+                .build().unwrap_or_else(|_| client.clone());
+            let ltotal = local_files.len();
+            for (idx, pf) in local_files.into_iter().enumerate() {
+                let final_rel = if pf.enabled || pf.path.to_ascii_lowercase().ends_with(".disabled") {
+                    pf.path.clone()
+                } else {
+                    format!("{}.disabled", pf.path)
+                };
+                let _ = app.emit("install-progress", format!("Descargando mods locales: {}/{} ({})", idx + 1, ltotal, pf.path));
+                match download_local_mod_verified(local_client.clone(), &auth, pf, game_directory.join(&final_rel)).await {
+                    Ok(meta_item) => content_items.push(meta_item),
+                    Err(fail) => failed_files.push(fail),
+                }
+            }
+        } else {
+            for pf in local_files {
+                failed_files.push(ImportFailedItem {
+                    name: pf.path.clone(),
+                    path: pf.path.clone(),
+                    reason: "Sesión Noxen requerida para descargar mods locales".into(),
+                });
+            }
         }
     }
 

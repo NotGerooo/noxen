@@ -86,6 +86,7 @@ type Props = {
   requestedCreateNonce?: number;
   onSelect: (name: string, version: string, loader: string) => void;
   onPlayInstance?: (inst: InstanceItem) => void;
+  onCloseInstance?: (inst: InstanceItem) => void;
   onToast?: (msg: string) => void;
   launchingId?: string | null;
   launchStatus?: InstanceLaunchStatus | null;
@@ -261,12 +262,39 @@ export default function InstancesPage({
   requestedCreateNonce,
   onSelect,
   onPlayInstance,
+  onCloseInstance,
   onToast,
   launchingId,
   launchStatus,
   onInstancesChange,
   onOpenContentBrowser
 }: Props) {
+  const [confirmCloseInst, setConfirmCloseInst] = useState<InstanceItem | null>(null);
+  const requestCloseInstance = (inst: InstanceItem) => {
+    if (launchStatus?.instanceId === inst.id && launchStatus.phase === "running") {
+      setConfirmCloseInst(inst);
+    } else {
+      onCloseInstance?.(inst);
+    }
+  };
+  const closeConfirmModal = confirmCloseInst ? (
+    <ModalPortal>
+      <ConfirmModal
+        open={true}
+        title="Forzar cierre"
+        message={`"${confirmCloseInst.name}" está en ejecución. Forzar el cierre puede hacerte perder progreso no guardado. ¿Continuar?`}
+        confirmLabel="Cerrar"
+        cancelLabel="Cancelar"
+        danger
+        onCancel={() => setConfirmCloseInst(null)}
+        onConfirm={() => {
+          const target = confirmCloseInst;
+          setConfirmCloseInst(null);
+          onCloseInstance?.(target);
+        }}
+      />
+    </ModalPortal>
+  ) : null;
   const [instances, setInstances] = useState<InstanceItem[]>(() => bootCache.instances ?? []);
   const [loaded, setLoaded] = useState(() => !!bootCache.instances);
   const [error, setError] = useState("");
@@ -425,6 +453,17 @@ export default function InstancesPage({
     })();
   }, []);
   const [contentSearch, setContentSearch] = useState("");
+  const contentSearchRef = useRef<HTMLInputElement>(null);
+  const [dismissedCompatMap, setDismissedCompatMap] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem("noxen-dismissed-compat-banners") || "{}"); } catch { return {}; }
+  });
+  const dismissCompatBanner = (instId: string, sig: string) => {
+    setDismissedCompatMap(prev => {
+      const next = { ...prev, [instId]: sig };
+      try { localStorage.setItem("noxen-dismissed-compat-banners", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const [contentTypeFilter, setContentTypeFilter] =
     useState<InstalledContentItem["type"]>("mod");
   const [selectMode, setSelectMode] = useState(false);
@@ -467,6 +506,7 @@ export default function InstancesPage({
   const tabsPopoverRef = useRef<HTMLDivElement | null>(null);
   const tabsBtnRef = useRef<HTMLButtonElement | null>(null);
   const checkSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
   const activeInstanceIdRef = useRef<string | null>(activeInstanceId);   const installedByInstanceRef = useRef(installedByInstance);   installedByInstanceRef.current = installedByInstance;
   const skipNextSaveRef = useRef(true);
   const diskInstancesLoadedRef = useRef(false);   const modFoldersUserEditedRef = useRef(false);   const modOrderUserEditedRef = useRef(false);   const modOrderMapRef = useRef(modOrderMap);   modOrderMapRef.current = modOrderMap;
@@ -952,18 +992,18 @@ export default function InstancesPage({
 
   const checkModUpdates = async (inst: InstanceItem, list: InstalledContentItem[]) => {
     const seq = ++checkSeqRef.current;
+    const isCurrent = () => seq === checkSeqRef.current && activeInstanceIdRef.current === inst.id;
     if (isManagedModpackInstance(inst, modpackMetaMap)) {
-      if (seq === checkSeqRef.current) {
-        bootCache.updatesByInstance[inst.id] = {};
-        setUpdatesMap({});
-      }
+      bootCache.updatesByInstance[inst.id] = {};
+      if (isCurrent()) setUpdatesMap({});
       return await checkModpackUpdate(inst);
     }
-    setModpackUpdate(null);
+    if (isCurrent()) setModpackUpdate(null);
     const typeItems = list.filter(it => it.type === contentTypeFilter);
     const modItemsWithHash = typeItems.filter(it => !!it.sha1);
     if (typeItems.length === 0 || (contentTypeFilter === "mod" && inst.loader.toLowerCase() === "vanilla")) {
-      if (seq === checkSeqRef.current) setUpdatesMap({});
+      bootCache.updatesByInstance[inst.id] = {};
+      if (isCurrent()) setUpdatesMap({});
       return 0;
     }
 
@@ -975,7 +1015,8 @@ export default function InstancesPage({
 
     const nextUpdates: Record<string, AvailableUpdate> = {};
     const publishLive = () => {
-      if (seq === checkSeqRef.current) {
+      bootCache.updatesByInstance[inst.id] = { ...nextUpdates };
+      if (isCurrent()) {
         setUpdatesMap({ ...nextUpdates });
       }
     };
@@ -1122,7 +1163,7 @@ export default function InstancesPage({
 
     await Promise.all([runModrinthCheck(), runCurseForgeCheck()]);
 
-    if (seq === checkSeqRef.current) {
+    if (isCurrent()) {
       publishLive();
       if (Object.keys(foundCf).length > 0) {
         setInstalledByInstance(prev => ({
@@ -1135,6 +1176,9 @@ export default function InstancesPage({
   };
 
   const syncAndEnrichMods = async (instId: string, forceRefresh = false) => {
+    const t0 = performance.now();
+    const rSeq = forceRefresh ? ++refreshSeqRef.current : refreshSeqRef.current;
+    let spinnerStopped = !forceRefresh;
     if (forceRefresh) {
       setRefreshingMods(true);
       enrichedNamesRef.current.clear();
@@ -1142,6 +1186,7 @@ export default function InstancesPage({
 
     try {
       const diskMods = await invoke<DiskModInfo[]>("sync_instance_mods", { instanceId: instId });
+      const diskMs = Math.round(performance.now() - t0);
       const current = dedupeInstalled(installedByInstanceRef.current[instId] ?? []);
       const byBaseFile = new Map<string, InstalledContentItem>();
       const byPrefix = new Map<string, InstalledContentItem>();
@@ -1193,7 +1238,7 @@ export default function InstancesPage({
             gameVersions: shaChanged ? undefined : existing.gameVersions,
             loaders: shaChanged ? undefined : existing.loaders,
             requiredProjectIds: shaChanged ? undefined : existing.requiredProjectIds,
-            iconUrl: forceRefresh ? null : existing.iconUrl
+            iconUrl: existing.iconUrl
           });
         } else {
           const cleanName = base.replace(/\.(jar|zip)$/i, "");
@@ -1223,13 +1268,15 @@ export default function InstancesPage({
         });
       }
 
-      const missingIcons = updatedSnapshot.filter(it => !!it.sha1 && (!it.iconUrl || !it.projectId || it.author === "Local" || it.description === "Incluido en el modpack" || !it.slug || it.categories === undefined || it.requiredProjectIds === undefined));
+      const tMr0 = performance.now();
+      const missingIcons = updatedSnapshot.filter(it => !!it.sha1 && (forceRefresh || !it.iconUrl || !it.projectId || it.author === "Local" || it.description === "Incluido en el modpack" || !it.slug || it.categories === undefined || it.requiredProjectIds === undefined));
       if (missingIcons.length > 0) {
         const hashes = Array.from(new Set(missingIcons.map(it => it.sha1 as string)));
         const verByHash: Record<string, { id?: string; project_id?: string; version_number?: string; dependencies?: { project_id?: string | null; dependency_type?: string }[] }> = {};
         let verBatchOk = false;
-        for (let i = 0; i < hashes.length; i += 80) {
-          const chunk = hashes.slice(i, i + 80);
+        const verChunks: string[][] = [];
+        for (let i = 0; i < hashes.length; i += 80) verChunks.push(hashes.slice(i, i + 80));
+        await Promise.all(verChunks.map(async chunk => {
           const ctrl = new AbortController();
           const tm = window.setTimeout(() => ctrl.abort(), 8000);
           try {
@@ -1245,11 +1292,12 @@ export default function InstancesPage({
               if (json && typeof json === "object") Object.assign(verByHash, json);
             }
           } catch {} finally { window.clearTimeout(tm); }
-        }
+        }));
         const projIds = Array.from(new Set(Object.values(verByHash).map(v => v?.project_id).filter((id): id is string => !!id)));
         const projById: Record<string, { id: string; slug?: string; title?: string; description?: string; icon_url?: string | null; categories?: string[] }> = {};
-        for (let i = 0; i < projIds.length; i += 80) {
-          const chunk = projIds.slice(i, i + 80);
+        const projChunks: string[][] = [];
+        for (let i = 0; i < projIds.length; i += 80) projChunks.push(projIds.slice(i, i + 80));
+        await Promise.all(projChunks.map(async chunk => {
           const ctrl = new AbortController();
           const tm = window.setTimeout(() => ctrl.abort(), 8000);
           try {
@@ -1266,7 +1314,7 @@ export default function InstancesPage({
               }
             }
           } catch {} finally { window.clearTimeout(tm); }
-        }
+        }));
         if (verBatchOk || Object.keys(projById).length > 0 || Object.keys(verByHash).length > 0) {
           const queriedHashes = new Set(hashes);
           updatedSnapshot = updatedSnapshot.map(it => {
@@ -1289,7 +1337,7 @@ export default function InstancesPage({
               slug: it.slug || p?.slug,
               name: (it.author === "Local" || it.name === it.fileName.replace(/\.(jar|zip)(\.disabled)?$/i, "")) && p?.title ? p.title : it.name,
               description: (!it.description || it.description === "Incluido en el modpack") && p?.description ? p.description : it.description,
-              iconUrl: it.iconUrl || p?.icon_url || null,
+              iconUrl: p?.icon_url || it.iconUrl || null,
               source: it.source || ("modrinth" as const),
               categories: p?.categories ?? it.categories ?? [],
               requiredProjectIds: reqPids ?? []
@@ -1304,6 +1352,15 @@ export default function InstancesPage({
         }
       }
 
+      const mrMs = Math.round(performance.now() - tMr0);
+      const iconsMs = Math.round(performance.now() - t0);
+      console.info(`[NOXEN] syncAndEnrichMods(${instId}, force=${forceRefresh}) disco=${diskMs}ms modrinth=${mrMs}ms total_spinner=${iconsMs}ms items=${diskMods.length}`);
+      if (forceRefresh && rSeq === refreshSeqRef.current) {
+        setRefreshingMods(false);
+        spinnerStopped = true;
+      }
+
+      if (activeInstanceIdRef.current !== instId) return;
       let targetInst = instances.find(i => i.id === instId);
       if (!targetInst) {
         try {
@@ -1311,21 +1368,25 @@ export default function InstancesPage({
           targetInst = freshList.find(i => i.id === instId);
         } catch {}
       }
-      if (targetInst) {
-        const count = await checkModUpdates(targetInst, updatedSnapshot);
-        if (forceRefresh) {
-          onToast?.(
-            count > 0
-              ? `Contenido actualizado · ${count} versiones correctas/actualizaciones disponibles`
-              : "Contenido e iconos actualizados · Todo al día"
-          );
-        }
+      if (targetInst && activeInstanceIdRef.current === instId) {
+        const snapshotCopy = updatedSnapshot;
+        const tUpd0 = performance.now();
+        void checkModUpdates(targetInst, snapshotCopy).then(count => {
+          console.info(`[NOXEN] checkModUpdates(${instId}) bg=${Math.round(performance.now() - tUpd0)}ms updates=${count}`);
+          if (forceRefresh && activeInstanceIdRef.current === instId) {
+            onToast?.(
+              count > 0
+                ? `Contenido actualizado · ${count} versiones correctas/actualizaciones disponibles`
+                : "Contenido e iconos actualizados · Todo al día"
+            );
+          }
+        }).catch(() => {});
       }
     } catch {
       // Ignora si aún no existe la carpeta
     } finally {
-      if (forceRefresh) {
-        window.setTimeout(() => setRefreshingMods(false), 350);
+      if (forceRefresh && !spinnerStopped && rSeq === refreshSeqRef.current) {
+        setRefreshingMods(false);
       }
     }
   };
@@ -2704,7 +2765,11 @@ export default function InstancesPage({
     const affectedBannerItems = [...incompatibleItems, ...outdatedItems];
     const stackedBannerItems = affectedBannerItems.slice(0, 5);
     const extraBannerCount = Math.max(0, affectedBannerItems.length - stackedBannerItems.length);
-    const showCompatBanner = affectedBannerItems.length > 0;
+    const compatBannerSig = affectedBannerItems
+      .map(it => `${it.id}@${it.versionLabel || ""}->${updatesMap[it.id]?.versionNumber || ""}`)
+      .sort()
+      .join("|");
+    const showCompatBanner = affectedBannerItems.length > 0 && dismissedCompatMap[activeInstance.id] !== compatBannerSig;
     const isWarningBanner = incompatibleItems.length > 0;
     const updateSources = Array.from(new Set(fixableItems.map(it => updatesMap[it.id]?.source).filter((s): s is "modrinth" | "curseforge" => !!s)));
     const sourcesSummary = updateSources.length === 2 ? "Modrinth y CurseForge" : updateSources[0] ? formatSourceLabel(updateSources[0]) : "";
@@ -2794,19 +2859,34 @@ export default function InstancesPage({
               </div>
             </div>
 
-            <button
-              type="button"
-              className="sk-play-cta"
-              disabled={isBusy}
-              onClick={() => {
-                onSelect(activeInstance.name, activeInstance.version, activeInstance.loader);
-                onPlayInstance?.(activeInstance);
-              }}
-            >
-              <Play size={16} fill="currentColor" />
-              <span>{activeLaunch?.phase === "running" ? "En ejecución" : isBusy ? "Iniciando..." : "Jugar"}</span>
-            </button>
+            <div className="sk-play-actions">
+              <button
+                type="button"
+                className="sk-play-cta"
+                disabled={isBusy}
+                onClick={() => {
+                  onSelect(activeInstance.name, activeInstance.version, activeInstance.loader);
+                  onPlayInstance?.(activeInstance);
+                }}
+              >
+                <Play size={16} fill="currentColor" />
+                <span>{activeLaunch?.phase === "running" ? "En ejecución" : activeLaunch?.phase === "installing" ? "Instalando..." : isBusy ? "Iniciando..." : "Jugar"}</span>
+              </button>
+              {isBusy && (
+                <button
+                  type="button"
+                  className="sk-close-cta"
+                  disabled={activeLaunch?.label === "Cerrando..." || activeLaunch?.label === "Cancelando..."}
+                  onClick={() => requestCloseInstance(activeInstance)}
+                  title={activeLaunch?.phase === "running" ? "Forzar cierre del juego" : "Cancelar inicio"}
+                >
+                  <X size={15} />
+                  <span>Cerrar</span>
+                </button>
+              )}
+            </div>
           </div>
+          {closeConfirmModal}
 
           <div className="sk-inst-stats-bar">
             <div className="sk-inst-stat-cell">
@@ -3099,10 +3179,34 @@ export default function InstancesPage({
                 <label className="sk-inline-search">
                   <Search size={14} />
                   <input
+                    ref={contentSearchRef}
                     value={contentSearch}
                     onChange={e => setContentSearch(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === "Escape" && contentSearch) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContentSearch("");
+                        contentSearchRef.current?.focus();
+                      }
+                    }}
                     placeholder="Buscar mods instalados..."
                   />
+                  {contentSearch && (
+                    <button
+                      type="button"
+                      className="sk-inline-search-clear"
+                      aria-label="Limpiar búsqueda"
+                      title="Limpiar (Esc)"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => {
+                        setContentSearch("");
+                        contentSearchRef.current?.focus();
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
                 </label>
 
                 {!isModpackInst && Object.keys(updatesMap).length > 0 && (
@@ -3288,6 +3392,15 @@ export default function InstancesPage({
                       <ArrowLeftRight size={14} /><span>Elegir versión manualmente</span>
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    className="sk-compat-dismiss-btn"
+                    aria-label="Ignorar aviso"
+                    title="Ignorar aviso hasta que cambien los mods afectados"
+                    onClick={() => dismissCompatBanner(activeInstance.id, compatBannerSig)}
+                  >
+                    <X size={15} />
+                  </button>
                 </div>
               </div>
             )}
@@ -3910,7 +4023,7 @@ export default function InstancesPage({
     );
   }
 
-  return (     <div className="sk-inst-page">       <LibraryView         visibleInstances={visibleInstances}         selectedName={selectedName}         query={query}         sort={sort}         view={view}         error={error}         launchingId={launchingId}         launchStatus={launchStatus}         onQueryChange={setQuery}         onSortChange={setSort}         onViewChange={setView}         onRefreshLibrary={() => void refreshLibraryFromDisk(false)}         onOpenCreateModal={mode => { setCreateModalMode(mode); setShowForm(true); }}         onOpenInstance={inst => { onSelect(inst.name, inst.version, inst.loader); setActiveInstanceId(inst.id); setInstanceTab(tabPrefs.favorite); setBrowsingStore(false); }}         onPlayInstance={inst => { onSelect(inst.name, inst.version, inst.loader); onPlayInstance?.(inst); }}         onOpenSettings={inst => setSettingsModalInstance(inst)}         renderInstanceAvatar={renderInstanceAvatar}       />       {showForm && (<ModalPortal>
+  return (     <div className="sk-inst-page">       <LibraryView         visibleInstances={visibleInstances}         selectedName={selectedName}         query={query}         sort={sort}         view={view}         error={error}         launchingId={launchingId}         launchStatus={launchStatus}         onQueryChange={setQuery}         onSortChange={setSort}         onViewChange={setView}         onRefreshLibrary={() => void refreshLibraryFromDisk(false)}         onOpenCreateModal={mode => { setCreateModalMode(mode); setShowForm(true); }}         onOpenInstance={inst => { onSelect(inst.name, inst.version, inst.loader); setActiveInstanceId(inst.id); setInstanceTab(tabPrefs.favorite); setBrowsingStore(false); }}         onPlayInstance={inst => { onSelect(inst.name, inst.version, inst.loader); onPlayInstance?.(inst); }}         onCloseInstance={requestCloseInstance}         onOpenSettings={inst => setSettingsModalInstance(inst)}         renderInstanceAvatar={renderInstanceAvatar}       />{closeConfirmModal}       {showForm && (<ModalPortal>
         <CreateInstanceModal
           versions={versions}
           versionsLoading={versionsLoading}

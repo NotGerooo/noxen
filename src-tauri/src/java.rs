@@ -463,8 +463,14 @@ pub(crate) async fn ensure_java_major(
     let runtime_root = minecraft.join("runtime");
     fs::create_dir_all(&runtime_root).map_err(|e| e.to_string())?;
     let target_dir = runtime_root.join(format!("java-{required}"));
+    if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
+    struct DirCleanup(Option<PathBuf>);
+    impl Drop for DirCleanup {
+        fn drop(&mut self) { if let Some(d) = self.0.take() { let _ = fs::remove_dir_all(d); } }
+    }
     let tmp_dir = runtime_root.join(format!("java-{required}.tmp"));
     let _ = fs::remove_dir_all(&tmp_dir);
+    let mut tmp_cleanup = DirCleanup(Some(tmp_dir.clone()));
 
     let _ = app.emit(
         "install-progress",
@@ -475,11 +481,13 @@ pub(crate) async fn ensure_java_major(
         "https://api.adoptium.net/v3/binary/latest/{required}/ga/windows/x64/jre/hotspot/normal/eclipse"
     );
 
-    let resp = client
-        .get(&url)
-        .header("User-Agent", concat!("NoxenLauncher/", env!("CARGO_PKG_VERSION")))
-        .send()
-        .await
+    let mut resp = crate::launch::cancellable_future(
+        client
+            .get(&url)
+            .header("User-Agent", concat!("NoxenLauncher/", env!("CARGO_PKG_VERSION")))
+            .send()
+    )
+        .await?
         .map_err(|e| format!("No se pudo descargar Java {required}. Verifica tu internet: {e}"))?;
 
     if !resp.status().is_success() {
@@ -489,21 +497,30 @@ pub(crate) async fn ensure_java_major(
         ));
     }
 
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Error leyendo paquete de Java {required}: {e}"))?;
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = crate::launch::cancellable_future(resp.chunk())
+        .await?
+        .map_err(|e| format!("Error leyendo paquete de Java {required}: {e}"))?
+    {
+        if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
 
     let _ = app.emit("install-progress", format!("Extrayendo Java {required}..."));
 
     let tmp_clone = tmp_dir.clone();
+    let cancel_flag = crate::launch::current_cancel_flag();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         use std::io::{Cursor, Read, Write};
+        let is_cancelled = || cancel_flag.as_ref().map(|f| f.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false);
+        if is_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
         fs::create_dir_all(&tmp_clone).map_err(|e| e.to_string())?;
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_ref()))
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
             .map_err(|e| format!("Archivo ZIP de Java inválido: {e}"))?;
         let mut buf = vec![0u8; 65536];
         for i in 0..archive.len() {
+            if is_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
             let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
             let rel = match file.enclosed_name() {
                 Some(p) => p.to_owned(),
@@ -518,6 +535,7 @@ pub(crate) async fn ensure_java_major(
                 }
                 let mut out_f = fs::File::create(&out).map_err(|e| e.to_string())?;
                 loop {
+                    if is_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
                     let n = file.read(&mut buf).map_err(|e| e.to_string())?;
                     if n == 0 {
                         break;
@@ -531,10 +549,12 @@ pub(crate) async fn ensure_java_major(
     .await
     .map_err(|e| e.to_string())??;
 
+    if crate::launch::is_current_cancelled() { return Err(crate::launch::CANCELLED_ERR.into()); }
     if target_dir.exists() {
         let _ = fs::remove_dir_all(&target_dir);
     }
     fs::rename(&tmp_dir, &target_dir).map_err(|e| format!("Error guardando Java {required}: {e}"))?;
+    tmp_cleanup.0 = None;
 
     find_java_exe_recursive(&target_dir, 2)
         .ok_or_else(|| format!("Java {required} descargado pero no se encontró bin/java.exe."))

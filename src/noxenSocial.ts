@@ -10,7 +10,9 @@ export interface SharedInstanceSummary { id: string; owner_id: string; name: str
 export interface GlobalVisibilityResult { default_visibility: ShareVisibility; updated_count: number; }
 export interface SyncInstanceInput { instance_id: string; existing_shared_id?: string | null; custom_icon_data_url?: string | null; content_metadata?: unknown; }
 export interface SyncAllResult { default_visibility: ShareVisibility; synced: number; created: number; updated: number; errors: string[]; mapping: Record<string, string>; }
-export interface PublishResult { item: SharedInstanceSummary; linked_mods: number; unlinked_count: number; icon_dropped: boolean; size_bytes: number; }
+export interface LocalModCandidate { file_name: string; path: string; sha1: string; size: number; enabled: boolean; too_large: boolean; supported: boolean; reason?: string | null; }
+export interface PublishPreviewResult { linked_mods: number; linked_other: number; local_mods: LocalModCandidate[]; oversized_mods: LocalModCandidate[]; skipped_other_local: LocalModCandidate[]; }
+export interface PublishResult { item: SharedInstanceSummary; linked_mods: number; local_uploaded: number; local_reused: number; unlinked_count: number; oversized_files: string[]; icon_dropped: boolean; size_bytes: number; }
 export interface FriendProfilePayload { profile: SocialUserCard; instances: SharedInstanceSummary[]; }
 export interface ImportedSharedResult { instance: { id: string; name: string; version: string; loader: string; icon_preset?: string; folder_name?: string }; installed_files: string[]; content_metadata: unknown[] | null; modpack_meta: Record<string, unknown> | null; custom_icon_data_url: string | null; message: string; failed_files: { name: string; path: string; reason: string }[]; manual_downloads: { name: string; file_name: string; url: string }[]; }
 export const socialSearchUser = (username: string) => invoke<SocialUserCard | null>("social_search_user", { username });
@@ -21,6 +23,7 @@ export const socialDeleteFriendship = (friendshipId: string) => invoke<void>("so
 export const socialBlockUser = (targetUserId: string) => invoke<void>("social_block_user", { targetUserId });
 export const socialUnblockUser = (targetUserId: string) => invoke<void>("social_unblock_user", { targetUserId });
 export const socialListMyShared = () => invoke<SharedInstanceSummary[]>("social_list_my_shared");
+export const socialPreviewPublish = (args: { instanceId: string; contentMetadata?: unknown; modpackMeta?: unknown; apiKey?: string | null }) => invoke<PublishPreviewResult>("social_preview_publish", args);
 export const socialPublishInstance = (args: { instanceId: string; visibility: ShareVisibility; customIconDataUrl?: string | null; contentMetadata?: unknown; modpackMeta?: unknown; apiKey?: string | null; existingSharedId?: string | null; followsGlobal?: boolean }) => invoke<PublishResult>("social_publish_instance", args);
 export const socialUpdateSharedVisibility = (sharedId: string, visibility: ShareVisibility, followsGlobal?: boolean) => invoke<SharedInstanceSummary>("social_update_shared_visibility", { sharedId, visibility, followsGlobal: followsGlobal ?? false });
 export const socialGetShareSettings = () => invoke<ShareVisibility>("social_get_share_settings");
@@ -33,7 +36,7 @@ export const readScreenshotDataUrl = (path: string) => invoke<string>("read_scre
 export const socialSendInstanceMessage = (recipientId: string, sharedInstanceId: string, caption?: string | null) => invoke<FriendMessage>("social_send_instance_message", { recipientId, sharedInstanceId, caption: caption ?? null });
 export const socialSendScreenshotMessage = (recipientId: string, imageDataUrl: string, attachmentName?: string | null, caption?: string | null) => invoke<FriendMessage>("social_send_screenshot_message", { recipientId, imageDataUrl, attachmentName: attachmentName ?? null, caption: caption ?? null });
 export const socialSignChatImage = (attachmentPath: string) => invoke<string>("social_sign_chat_image", { attachmentPath });
-export interface ManifestFileEntry { path: string; type?: string; source: "modrinth" | "curseforge"; projectId: string; fileId: string; sha1?: string; size?: number; enabled?: boolean; }
+export interface ManifestFileEntry { path: string; type?: string; source: "modrinth" | "curseforge" | "local"; projectId: string; fileId: string; sha1?: string; size?: number; enabled?: boolean; }
 export interface SharedInstanceDetails { item: SharedInstanceSummary; loader_version: string | null; size_bytes: number; files: ManifestFileEntry[]; }
 export const socialGetSharedInstanceDetails = (sharedId: string) => invoke<SharedInstanceDetails>("social_get_shared_instance_details", { sharedId });
 export interface ModrinthMetaLite { id: string; title: string; icon_url: string | null; description: string; slug: string; }
