@@ -1328,7 +1328,7 @@ function App() {
       )}
 
       {appUpdate && (
-        <UpdateModal update={appUpdate} onClose={() => setAppUpdate(null)} />
+        <UpdateModal update={appUpdate} busy={launchingId !== null || (launchStatus !== null && launchStatus.phase !== "error")} onClose={() => setAppUpdate(null)} />
       )}
 
       {modNotice && (

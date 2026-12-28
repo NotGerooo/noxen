@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, Download, Sparkles, X } from "lucide-react";
@@ -25,9 +25,11 @@ interface UpdateProgress {
 
 export default function UpdateModal({
   update,
+  busy,
   onClose
 }: {
   update: AppUpdateInfo;
+  busy: boolean;
   onClose: () => void;
 }) {
   const [updating, setUpdating] = useState(false);
@@ -69,6 +71,13 @@ export default function UpdateModal({
       setUpdating(false);
     }
   };
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (busy || autoStarted.current) return;
+    const timer = window.setTimeout(() => { autoStarted.current = true; void handleStartUpdate(); }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
 
   return (
     <div className="nx-update-backdrop" onClick={() => !updating && onClose()}>
@@ -119,11 +128,11 @@ export default function UpdateModal({
               )}
               <div className="nx-update-actions">
                 <button type="button" className="sk-btn-secondary" onClick={onClose}>
-                  Más tarde
+                  {error ? "Cerrar" : "Más tarde"}
                 </button>
                 <button type="button" className="sk-save-btn" onClick={() => void handleStartUpdate()}>
                   <Download size={15} />
-                  <span>Actualizar ahora</span>
+                  <span>{error ? "Reintentar" : "Actualizar ahora"}</span>
                 </button>
               </div>
             </>

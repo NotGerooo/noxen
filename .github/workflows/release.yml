@@ -89,6 +89,6 @@ jobs:
             noxen.exe.sha256
             Noxen-Setup.exe
             Noxen-Setup.exe.sha256
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
