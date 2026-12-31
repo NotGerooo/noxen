@@ -4,6 +4,7 @@ mod stores;
 mod java;
 mod instances;
 mod options_txt;
+mod mc_icons;
 mod noxen_pack;
 mod launch;
 mod content;
@@ -194,6 +195,9 @@ pub fn run() {
             options_txt::load_global_game_options,
             options_txt::save_global_game_options,
             options_txt::apply_global_options_to_new_instance,
+            mc_icons::extract_mc_icon_assets,
+            mc_icons::load_rendered_mc_icons,
+            mc_icons::save_rendered_mc_icons,
             instances::copy_instance_options_txt,
             system::is_uninstaller_available,
             system::launch_uninstaller,
