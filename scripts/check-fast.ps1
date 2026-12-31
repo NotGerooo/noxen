@@ -62,7 +62,7 @@ foreach ($j in $procs) {
 }
 $sw.Stop()
 if ($failed) {
-    Write-Host ($report.ToString())
+    Write-Output ($report.ToString())
     exit 1
 }
 $null = New-Item -ItemType Directory -Path $cacheDir -Force
