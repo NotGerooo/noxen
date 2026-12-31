@@ -1687,6 +1687,7 @@ export default function InstancesPage({
       saveInstanceCustomIcon(newInstance.id, payload.customIconDataUrl);
     }
 
+    void invoke("apply_global_options_to_new_instance", { instanceId: newInstance.id, mcVersion: newInstance.version, onlyMissing: false }).catch(() => {});
     void invoke("sync_instance_folder_meta", { instanceId: newInstance.id, customIconDataUrl: payload.customIconDataUrl }).catch(() => {});
     setInstances(current => [...current, newInstance]);
     onSelect(newInstance.name, newInstance.version, newInstance.loader);
@@ -1703,6 +1704,7 @@ export default function InstancesPage({
 
   const handleImportedInstance = (res: ImportedInstanceResult, launchAfter: boolean) => {
     const inst = res.instance;
+    void invoke("apply_global_options_to_new_instance", { instanceId: inst.id, mcVersion: inst.version, onlyMissing: true }).catch(() => {});
     if (res.custom_icon_data_url) {
       saveInstanceCustomIcon(inst.id, res.custom_icon_data_url);
     }
