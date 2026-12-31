@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { InstalledContentItem } from "./InstanceContentBrowser";
 
 export type ModpackUpdateInfo = { source: "modrinth" | "curseforge"; projectId: string; versionId: string; versionNumber: string; mcVersion: string; loaders: string[]; datePublished: string };
-export type ModVersion = { id: string; version_number: string; version_type: string; game_versions: string[]; loaders: string[]; date_published: string; primary_filename?: string | null; source?: "modrinth" | "curseforge" };
+export type ModVersion = { id: string; version_number: string; version_type: string; game_versions: string[]; loaders: string[]; date_published: string; primary_filename?: string | null; sha1?: string | null; file_fingerprint?: number | null; source?: "modrinth" | "curseforge" };
 export type SearchResultLite = { hits: { project_id: string; slug: string; title: string }[] };
 export type AvailableUpdate = { projectId: string; versionId: string; versionNumber: string; fileName: string; sha1: string; source: "modrinth" | "curseforge"; datePublished?: string; gameVersions?: string[]; loaders?: string[] };
 export type DiskModInfo = { file_name: string; content_type: "mod" | "resourcepack" | "datapack" | "shader"; enabled: boolean; sha1?: string | null; mod_id?: string | null; provides_ids?: string[]; depends_on_ids?: string[]; is_library_mod?: boolean };

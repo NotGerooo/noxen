@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isStrictlyNewerThanExisting, pickBestUpdateCandidate, shouldOfferModUpdate } from "./modUpdateLogic";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
@@ -1041,23 +1042,11 @@ export default function InstancesPage({
               if (!latest?.id || !latest.version_number) return;
               const primaryFile = latest.files?.find(f => f.primary) ?? latest.files?.[0];
               const newSha1 = primaryFile?.hashes?.sha1 ?? "";
-              if (latest.id !== item.versionId && (!newSha1 || newSha1.toLowerCase() !== item.sha1.toLowerCase())) {
-                const candidateTs = Date.parse(latest.date_published || "");
-                const existingTs = nextUpdates[item.id]?.datePublished ? Date.parse(nextUpdates[item.id].datePublished || "") : 0;
-                if (!nextUpdates[item.id] || candidateTs > existingTs) {
-                  nextUpdates[item.id] = {
-                    projectId: latest.project_id || (item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : ""),
-                    versionId: latest.id,
-                    versionNumber: latest.version_number,
-                    fileName: primaryFile?.filename || item.fileName,
-                    sha1: newSha1,
-                    source: "modrinth",
-                    datePublished: latest.date_published,
-                    gameVersions: latest.game_versions,
-                    loaders: latest.loaders
-                  };
-                }
-              }
+              const cand = { id: latest.id, version_number: latest.version_number, game_versions: latest.game_versions ?? [], loaders: latest.loaders ?? [], primary_filename: primaryFile?.filename ?? null, sha1: newSha1 || null, date_published: latest.date_published, source: "modrinth" as const };
+              if (!shouldOfferModUpdate(item, cand, inst.version, inst.loader, item.type)) return;
+              const existing = nextUpdates[item.id];
+              if (existing && !isStrictlyNewerThanExisting(cand, existing, inst.version)) return;
+              nextUpdates[item.id] = { projectId: latest.project_id || (item.projectId && !/^\d+$/.test(item.projectId) ? item.projectId : ""), versionId: latest.id, versionNumber: latest.version_number, fileName: primaryFile?.filename || item.fileName, sha1: newSha1, source: "modrinth", datePublished: latest.date_published, gameVersions: latest.game_versions, loaders: latest.loaders };
             });
             publishLive();
           }
@@ -1083,21 +1072,13 @@ export default function InstancesPage({
           if (!mrPid || nextUpdates[item.id]) return;
           try {
             const vs = await invoke<ModVersion[]>("get_modrinth_versions", { projectId: mrPid });
-            const match = [...vs].sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""))
-              .find(v => isModVersionCompatible(v, inst, item.type));
-            if (match && match.id !== item.versionId) {
-              const baseFile = item.fileName.replace(/\.disabled$/i, "").toLowerCase();
-              const mFile = (match.primary_filename || `${item.slug || item.name}-${match.version_number}.jar`).toLowerCase();
-              const instTs = item.datePublished ? Date.parse(item.datePublished) : 0;
-              const matchTs = Date.parse(match.date_published || "");
-              const existingTs = nextUpdates[item.id]?.datePublished ? Date.parse(nextUpdates[item.id].datePublished || "") : 0;
-              if (mFile !== baseFile && (incompat || !instTs || matchTs > instTs + 60_000) && (!nextUpdates[item.id] || matchTs > existingTs + 60_000)) {
-                nextUpdates[item.id] = {
-                  projectId: mrPid, versionId: match.id, versionNumber: match.version_number,
-                  fileName: match.primary_filename || `${item.slug || item.name}-${match.version_number}.jar`,
-                  sha1: "", source: "modrinth", datePublished: match.date_published,
-                  gameVersions: match.game_versions, loaders: match.loaders
-                };
+            const match = incompat
+              ? [...vs].sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || "")).find(v => isModVersionCompatible(v, inst, item.type))
+              : pickBestUpdateCandidate(item, vs, inst.version, inst.loader, item.type);
+            if (match) {
+              const existing = nextUpdates[item.id];
+              if (!existing || isStrictlyNewerThanExisting(match, existing, inst.version)) {
+                nextUpdates[item.id] = { projectId: mrPid, versionId: match.id, versionNumber: match.version_number, fileName: match.primary_filename || `${item.slug || item.name}-${match.version_number}.jar`, sha1: match.sha1 || "", source: "modrinth", datePublished: match.date_published, gameVersions: match.game_versions, loaders: match.loaders };
               }
             }
           } catch {}
@@ -1136,24 +1117,14 @@ export default function InstancesPage({
           if (!cfPid) return;
           try {
             const cfVs = await invoke<ModVersion[]>("get_curseforge_versions", { projectId: cfPid, apiKey: cfKey });
-            const cfMatch = [...cfVs].sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || ""))
-              .find(v => isModVersionCompatible(v, inst, item.type));
-            if (!cfMatch || cfMatch.id === item.versionId) return;
-            const baseFile = item.fileName.replace(/\.disabled$/i, "").toLowerCase();
-            const cfFile = (cfMatch.primary_filename || `${item.slug || item.name}-${cfMatch.version_number}.jar`).toLowerCase();
-            if (cfFile === baseFile) return;
             const incompat = getItemCompatibility(item, inst).incompatible;
-            const cfTs = Date.parse(cfMatch.date_published || "");
-            const instTs = item.datePublished ? Date.parse(item.datePublished) : 0;
+            const cfMatch = incompat
+              ? [...cfVs].sort((a, b) => Date.parse(b.date_published || "") - Date.parse(a.date_published || "")).find(v => isModVersionCompatible(v, inst, item.type))
+              : pickBestUpdateCandidate(item, cfVs, inst.version, inst.loader, item.type);
+            if (!cfMatch) return;
             const mrUpd = nextUpdates[item.id];
-            const mrTs = mrUpd?.datePublished ? Date.parse(mrUpd.datePublished) : 0;
-            if ((incompat || !instTs || cfTs > instTs + 60_000) && (!mrUpd || cfTs > mrTs + 60_000)) {
-              nextUpdates[item.id] = {
-                projectId: cfPid, versionId: cfMatch.id, versionNumber: cfMatch.version_number,
-                fileName: cfMatch.primary_filename || `${item.slug || item.name}-${cfMatch.version_number}.jar`,
-                sha1: "", source: "curseforge", datePublished: cfMatch.date_published,
-                gameVersions: cfMatch.game_versions, loaders: cfMatch.loaders
-              };
+            if (!mrUpd || isStrictlyNewerThanExisting(cfMatch, mrUpd, inst.version)) {
+              nextUpdates[item.id] = { projectId: cfPid, versionId: cfMatch.id, versionNumber: cfMatch.version_number, fileName: cfMatch.primary_filename || `${item.slug || item.name}-${cfMatch.version_number}.jar`, sha1: cfMatch.sha1 || "", source: "curseforge", datePublished: cfMatch.date_published, gameVersions: cfMatch.game_versions, loaders: cfMatch.loaders };
             }
           } catch {}
         }));
