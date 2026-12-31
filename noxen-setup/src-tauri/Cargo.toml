@@ -1,6 +1,6 @@
 [package]
 name = "noxen-setup"
-version = "0.1.8"
+version = "0.1.9"
 description = "Instalador personalizado para Noxen Launcher"
 authors = ["Noxen"]
 edition = "2021"

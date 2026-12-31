@@ -2,6 +2,8 @@
 
 Launcher de Minecraft moderno, modular y ultraligero construido con Tauri v2 y React 19.
 
+Versión actual: 0.1.9
+
 ## Stack Tecnológico
 - **Core & OS:** Tauri v2, Rust 2021, Windows API (Win32).
 - **Frontend:** React 19, TypeScript, Tailwind CSS v4, Lucide Icons, Skinview3D.

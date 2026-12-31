@@ -1,8 +1,6 @@
-Noxen 0.1.8 Beta
+Esta versión renueva por completo los ajustes del launcher y de cada instancia con un diseño más limpio, unificado y fácil de recorrer. También incorpora un editor visual integrado para configurar gráficos, música, sonido y controles de cada instancia sin tocar archivos de texto, además de ajustes globales que se aplican automáticamente al crear o importar instancias nuevas.
 
-- Nuevo botón Cerrar para forzar el cierre del juego, también mientras instala o inicia.
-- El aviso de mods se puede ignorar.
-- El buscador de mods instalados tiene una X para limpiar el texto.
-- La recarga de mods e iconos es más rápida.
-- Al compartir o publicar una instancia ahora se incluyen los mods locales.
-- A partir de esta versión, el launcher se actualiza automáticamente.
+También se corrigieron los falsos avisos de actualización de mods al comparar versiones reales y archivos compatibles, se arregló la barra lateral de instancias para que conserve siempre el tamaño de sus iconos con desplazamiento vertical, y ahora los iconos de bloques al crear instancias se generan en isométrico real desde los archivos oficiales del juego.
+
+- Rediseño de Ajustes y Ajustes de la instancia con editor visual seguro de opciones del juego y preferencias globales para instancias nuevas.
+- Corrección de falsas actualizaciones de mods, icono del tema Sistema, barra lateral desplazable e iconos isométricos reales desde el juego.
