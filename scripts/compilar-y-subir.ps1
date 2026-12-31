@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Continue"
-$rootDir = "C:\Users\geron\NOXEN"
+$rootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $rootDir
 Write-Host "Iniciando compilacion de verificacion..." -ForegroundColor Cyan
 $buildOutput = & npm run tauri build 2>&1
