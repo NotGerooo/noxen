@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Boxes, Check, Coffee, FolderOpen, History, Keyboard, LayoutGrid,
+  Boxes, Check, Coffee, FolderOpen, Keyboard, LayoutGrid,
   Monitor, RefreshCw, Terminal, Trash2, Upload, Wrench, X
 } from "lucide-react";
 import IconPickerModal from "./IconPickerModal";
@@ -20,7 +20,7 @@ export interface InstanceItem {
 
 export interface MinecraftVersion { id: string; version_type: string; release_time: string; }
 
-type InstTab = "general" | "install" | "window" | "controls" | "java" | "hooks" | "inherited";
+type InstTab = "general" | "install" | "window" | "controls" | "java" | "hooks";
 
 interface GlobalLauncherInfo {
   memory_mb: number; java_path: string | null; jvm_args: string;
@@ -41,8 +41,7 @@ const TABS: { id: InstTab; label: string; subtitle: string; icon: typeof LayoutG
   { id: "window", label: "Ventana", subtitle: "Resolución y pantalla completa al iniciar", icon: Monitor },
   { id: "controls", label: "Controles y options.txt", subtitle: "Copia o restablece el perfil de controles de la instancia", icon: Keyboard },
   { id: "java", label: "Java y Memoria", subtitle: "Ejecutable Java, RAM y flags JVM específicos", icon: Coffee },
-  { id: "hooks", label: "Launch Hooks", subtitle: "Comandos previos y posteriores al juego", icon: Terminal },
-  { id: "inherited", label: "Opciones heredadas", subtitle: "Valores efectivos actuales aplicados al lanzar", icon: History }
+  { id: "hooks", label: "Launch Hooks", subtitle: "Comandos previos y posteriores al juego", icon: Terminal }
 ];
 
 const RES_PRESETS = [
@@ -147,7 +146,6 @@ export default function InstanceSettingsModal({
   const globalFullscreen = globalInfo?.start_fullscreen ?? globalUi.startFullscreen;
   const globalW = globalInfo?.default_width ?? globalUi.defaultWidth ?? 1280;
   const globalH = globalInfo?.default_height ?? globalUi.defaultHeight ?? 720;
-  const effectiveFullscreen = customWindow ? fullscreen : globalFullscreen;
 
   return (
     <div className="sk-modal-backdrop" onClick={onClose}>
@@ -327,30 +325,6 @@ export default function InstanceSettingsModal({
               </div>
             )}
 
-            {tab === "inherited" && (
-              <div className="sk-group-card">
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy"><strong>Memoria RAM efectiva</strong><span>{useCustomMem ? "Personalizada en esta instancia" : "Heredada de Ajustes globales"}</span></div>
-                  <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--nx-accent)" }}>{((useCustomMem ? customMemMb : globalInfo?.memory_mb ?? 4096) / 1024).toFixed(1)} GB</span>
-                </div>
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy"><strong>Java efectivo</strong><span>{javaPath.trim() ? "Ruta personalizada" : (globalInfo?.auto_manage_java ?? true) ? "Gestión automática por versión MC" : "Global / Detección del sistema"}</span></div>
-                  <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>{javaPath.trim() || globalInfo?.java_path || "Automático"}</span>
-                </div>
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy"><strong>Modo de ventana efectivo</strong><span>{customWindow ? "Personalizado en esta instancia" : "Heredado de Ajustes globales"}</span></div>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: effectiveFullscreen ? "var(--nx-accent)" : "var(--nx-text-muted)" }}>{effectiveFullscreen ? "Pantalla completa" : `${customWindow ? width : globalW} × ${customWindow ? height : globalH}`}</span>
-                </div>
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy"><strong>Argumentos JVM efectivos</strong><span>{instJvmArgs.trim() ? "Personalizados" : "Heredados"}</span></div>
-                  <code style={{ fontSize: 11, color: "var(--nx-text-muted)", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{instJvmArgs.trim() || globalInfo?.jvm_args || "-XX:+UseG1GC"}</code>
-                </div>
-                <div className="sk-setting-row">
-                  <div className="sk-setting-copy"><strong>Hooks efectivos</strong><span>{(preHook.trim() || postHook.trim()) ? "Personalizados en esta instancia" : "Heredados de Ajustes globales"}</span></div>
-                  <span style={{ fontSize: 12, color: "var(--nx-text-muted)" }}>{(preHook.trim() || globalInfo?.pre_launch_hook || postHook.trim() || globalInfo?.post_exit_hook) ? "Configurados" : "Ninguno"}</span>
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="sk-modal-footer">
