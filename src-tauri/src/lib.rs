@@ -3,6 +3,7 @@ mod utils;
 mod stores;
 mod java;
 mod instances;
+mod options_txt;
 mod noxen_pack;
 mod launch;
 mod content;
@@ -188,6 +189,8 @@ pub fn run() {
             instances::open_instance_folder_in_explorer,
             java::pick_java_executable,
             instances::get_instance_options_status,
+            options_txt::read_instance_options,
+            options_txt::save_instance_options,
             instances::copy_instance_options_txt,
             system::is_uninstaller_available,
             system::launch_uninstaller,

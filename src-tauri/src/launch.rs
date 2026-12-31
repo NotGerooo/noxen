@@ -183,6 +183,11 @@ fn run_command_cancellable(
     Ok((status, stdout, stderr))
 }
 
+pub(crate) fn is_instance_active(instance_id: &str) -> bool {
+    let map = active_instances().lock().unwrap_or_else(|e| e.into_inner());
+    map.contains_key(instance_id)
+}
+
 #[tauri::command]
 pub fn force_close_instance(instance_id: String) -> Result<bool, String> {
     let pid_to_kill = {
