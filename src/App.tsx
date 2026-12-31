@@ -1032,8 +1032,8 @@ function App() {
 
           <div className="sk-rail-divider" />
 
-          <div className="sk-quick-instances">
-            {instances.slice(0, 6).map(item => {
+          <div className="sk-quick-instances" onScroll={() => setQuickTip(null)}>
+            {instances.map(item => {
               const customImg = customIcons[item.id];
               const preset = getPresetMeta(item.icon_preset);
               return (
