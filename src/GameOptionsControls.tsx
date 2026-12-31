@@ -9,7 +9,7 @@ interface Props {
   original: Record<string, string>; overrides: Record<string, string>;
   otherInstances: { id: string; name: string; loader: string; version: string }[];
   onSet: (key: string, value: string) => void; onClear: (key: string) => void;
-  onReload: () => void; onListeningChange: (listening: boolean) => void; onToast?: (msg: string) => void;
+  globalMode?: boolean; onReload: () => void; onListeningChange: (listening: boolean) => void; onToast?: (msg: string) => void;
 }
 
 const VANILLA_KEYS: { id: string; label: string; group: string; def: string }[] = [
@@ -65,7 +65,7 @@ const prettyCode = (raw: string) => {
 const prettyKeyLabel = (keyId: string) => VANILLA_MAP.get(keyId)?.label ?? keyId.replace(/^key\./, "").replace(/[._]+/g, " ").replace(/^\w/, c => c.toUpperCase());
 const keyGroup = (keyId: string) => VANILLA_MAP.get(keyId)?.group ?? (keyId.startsWith("key.debug.") ? "Depuración (F3)" : "Mods");
 
-export default function GameOptionsControls({ instanceId, mcVersion, optionsExists, isRunning, original, overrides, otherInstances, onSet, onClear, onReload, onListeningChange, onToast }: Props) {
+export default function GameOptionsControls({ instanceId, mcVersion, optionsExists, isRunning, original, overrides, otherInstances, globalMode = false, onSet, onClear, onReload, onListeningChange, onToast }: Props) {
   const [query, setQuery] = useState("");
   const [listeningKey, setListeningKey] = useState<string | null>(null);
   const [copySourceId, setCopySourceId] = useState("");
@@ -138,7 +138,7 @@ export default function GameOptionsControls({ instanceId, mcVersion, optionsExis
         <SettingsRow title="Alternar agacharse" modified={mod("toggleCrouch")} onReset={() => onClear("toggleCrouch")}><SettingsSwitch checked={getBool(eff, "toggleCrouch", false)} disabled={isRunning} onChange={v => onSet("toggleCrouch", v ? "true" : "false")} /></SettingsRow>
         <SettingsRow title="Alternar correr" modified={mod("toggleSprint")} onReset={() => onClear("toggleSprint")}><SettingsSwitch checked={getBool(eff, "toggleSprint", false)} disabled={isRunning} onChange={v => onSet("toggleSprint", v ? "true" : "false")} /></SettingsRow>
       </SettingsPanel>
-      <div className="nx-kb-caption">Mostrando los controles de Minecraft {mcVersion}{legacy ? " (formato numérico pre-1.13)" : ""}.</div>
+      <div className="nx-kb-caption">{globalMode ? "Valores globales predeterminados: solo se aplican a instancias nuevas (o claves faltantes en importadas)." : `Mostrando los controles de Minecraft ${mcVersion}${legacy ? " (formato numérico pre-1.13)" : ""}.`}</div>
       <div className="nx-kb-toolbar">
         <label className="sk-lib-searchbar" style={{ flex: 1, height: 36 }}><Search size={14} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar controles..." /></label>
         <button type="button" className="sk-btn-secondary" disabled={isRunning} onClick={handleResetAll}><RotateCcw size={13} /> Restablecer todo</button>
@@ -163,7 +163,7 @@ export default function GameOptionsControls({ instanceId, mcVersion, optionsExis
           </SettingsPanel>
         );
       })}
-      <SettingsPanel>
+      {!globalMode && <SettingsPanel>
         <SettingsSubheader label="Archivo options.txt" />
         <SettingsRow title="Gestión de options.txt" description={optionsExists ? "Abre la carpeta o restablece el archivo completo" : "Aún no existe options.txt en esta instancia"}>
           <div className="sk-inline-controls">
@@ -179,7 +179,7 @@ export default function GameOptionsControls({ instanceId, mcVersion, optionsExis
             </div>
           </SettingsRow>
         )}
-      </SettingsPanel>
+      </SettingsPanel>}
     </>
   );
 }

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import NoxenLogo from "./NoxenLogo";
 import type { AppUpdateInfo } from "./UpdateModal";
 import {
-  Bell, CheckCircle2, Coffee, Copy, ExternalLink, FileText, FolderOpen,
+  Bell, CheckCircle2, Coffee, Copy, ExternalLink, Eye, FileText, FolderOpen, Keyboard, Volume2,
   HardDrive, Info, Palette, Pipette, RefreshCw, RotateCcw, Settings, SlidersHorizontal, Trash2
 } from "lucide-react";
 import {
@@ -17,9 +17,13 @@ import {
 } from "./SettingsPrimitives";
 import { APP_VERSION } from "./appVersion";
 import { ambientMusic } from "./ambientMusic";
+import GameOptionsGraphics from "./GameOptionsGraphics";
+import GameOptionsAudio from "./GameOptionsAudio";
+import GameOptionsControls from "./GameOptionsControls";
+import { entriesToMap, type OptionsEntry } from "./optionsTxtHelpers";
 
-type SettingsTab = "general" | "appearance" | "java" | "defaults" | "storage" | "notifications" | "about";
-type GroupKey = "launcher" | "runtime" | "system";
+type SettingsTab = "general" | "appearance" | "java" | "defaults" | "gameGraphics" | "gameAudio" | "gameControls" | "storage" | "notifications" | "about";
+type GroupKey = "launcher" | "runtime" | "gameOpts" | "system";
 
 interface LauncherSettings {
   theme: string; memory_mb: number; java_path: string | null; jvm_args?: string;
@@ -35,6 +39,9 @@ const TAB_META: Record<SettingsTab, { label: string; subtitle: string }> = {
   appearance: { label: "Apariencia", subtitle: "Tema, acento, diseño y fondo cósmico" },
   java: { label: "Java y RAM", subtitle: "Entorno de ejecución, memoria y argumentos JVM" },
   defaults: { label: "Juego y Ventana", subtitle: "Resolución, pantalla completa, loader y hooks" },
+  gameGraphics: { label: "Gráficos", subtitle: "Preferencias globales aplicadas solo a instancias nuevas" },
+  gameAudio: { label: "Música y sonido", subtitle: "Volúmenes globales aplicados solo a instancias nuevas" },
+  gameControls: { label: "Controles", subtitle: "Ratón y teclas globales para instancias nuevas" },
   storage: { label: "Almacenamiento", subtitle: "Carpeta de datos, caché e integridad" },
   notifications: { label: "Avisos y Privacidad", subtitle: "Notificaciones del launcher y protección en consola" },
   about: { label: "Acerca de", subtitle: "Versión, diagnóstico técnico y actualizaciones" }
@@ -44,7 +51,7 @@ const RAM_PRESETS = [2048, 4096, 6144, 8192, 12288, 16384].map(v => ({ label: `$
 
 export default function SettingsModal({ username, onChangeUsername, onClose, onToast, onUpdateFound }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>("general");
-  const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({ launcher: true, runtime: true, system: true });
+  const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({ launcher: true, runtime: true, gameOpts: true, system: true });
   const [ui, setUi] = useState<UiSettings>(() => loadUiSettings());
   const [hexDraft, setHexDraft] = useState(() => loadUiSettings().accentColor.toUpperCase());
   const [localUsername, setLocalUsername] = useState(username);
@@ -60,17 +67,19 @@ export default function SettingsModal({ username, onChangeUsername, onClose, onT
   const [syncingIcons, setSyncingIcons] = useState(false);
   const [uninstallerAvailable, setUninstallerAvailable] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [globalOptDraft, setGlobalOptDraft] = useState<Record<string, string>>({});
+  const [keyListening, setKeyListening] = useState(false);
 
   useEffect(() => { invoke<boolean>("is_uninstaller_available").then(setUninstallerAvailable).catch(() => setUninstallerAvailable(false)); }, []);
   useEffect(() => {
     let active = true;
     const loadAll = async () => {
       try {
-        const [loaded, dir] = await Promise.all([invoke<LauncherSettings>("load_launcher_settings"), invoke<string>("get_game_directory")]);
+        const [loaded, dir, gOpts] = await Promise.all([invoke<LauncherSettings>("load_launcher_settings"), invoke<string>("get_game_directory"), invoke<OptionsEntry[]>("load_global_game_options").catch(() => [] as OptionsEntry[])]);
         if (!active) return;
         setMemoryMb(loaded.memory_mb || 4096);
         setJavaPath(loaded.java_path ?? "");
-        setDirectory(dir);
+        setDirectory(dir); setGlobalOptDraft(entriesToMap(gOpts));
         setUi(prev => ({
           ...prev, jvmArgs: loaded.jvm_args ?? prev.jvmArgs, concurrentDownloads: loaded.concurrent_downloads ?? prev.concurrentDownloads,
           autoManageJava: loaded.auto_manage_java ?? prev.autoManageJava, defaultWidth: loaded.default_width ?? prev.defaultWidth,
@@ -87,11 +96,13 @@ export default function SettingsModal({ username, onChangeUsername, onClose, onT
     return () => { active = false; };
   }, []);
   useEffect(() => { applyAppearanceToDom(ui); setHexDraft(ui.accentColor.toUpperCase()); }, [ui]);
-  useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [onClose]);
+  useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !keyListening) onClose(); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); }, [onClose, keyListening]);
 
   const toggleGroup = (k: GroupKey) => setOpenGroups(prev => ({ ...prev, [k]: !prev[k] }));
   const updateUi = <K extends keyof UiSettings>(key: K, value: UiSettings[K]) => { setDirty(true); setUi(prev => ({ ...prev, [key]: value })); };
   const resetUiKey = <K extends keyof UiSettings>(key: K) => updateUi(key, DEFAULT_UI_SETTINGS[key]);
+  const setGlobalOpt = (k: string, v: string) => { setDirty(true); setGlobalOptDraft(prev => prev[k] === v ? prev : ({ ...prev, [k]: v })); };
+  const clearGlobalOpt = (k: string) => { setDirty(true); setGlobalOptDraft(prev => { const n = { ...prev }; delete n[k]; return n; }); };
   const copyTextSafe = async (txt: string) => { try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(txt); return true; } } catch {} try { await invoke("copy_text_to_clipboard", { text: txt }); return true; } catch { return false; } };
 
   const handleSave = async () => {
@@ -102,6 +113,7 @@ export default function SettingsModal({ username, onChangeUsername, onClose, onT
       const normalizedUi: UiSettings = { ...ui, defaultWidth: clampedW, defaultHeight: clampedH };
       const effective = resolveEffectiveTheme(normalizedUi.theme);
       const backendTheme = effective === "dark" ? "graphite" : "pure-black";
+      await invoke("save_global_game_options", { entries: Object.entries(globalOptDraft).map(([key, value]) => ({ key, value })) });
       await invoke("save_launcher_settings", { settings: { theme: backendTheme, memory_mb: memoryMb, java_path: javaPath.trim() || null, jvm_args: normalizedUi.jvmArgs, concurrent_downloads: normalizedUi.concurrentDownloads, auto_manage_java: normalizedUi.autoManageJava, default_width: clampedW, default_height: clampedH, start_fullscreen: normalizedUi.startFullscreen, pre_launch_hook: normalizedUi.preLaunchHook, post_exit_hook: normalizedUi.postExitHook, verify_integrity: normalizedUi.verifyIntegrity, hide_username_in_logs: normalizedUi.hideUsernameInLogs } });
       setUi(normalizedUi); saveUiSettings(normalizedUi); applyAppearanceToDom(normalizedUi);
       const cleanName = localUsername.replace(/[^a-zA-Z0-9_]/g, "").trim() || "Player";
@@ -159,6 +171,7 @@ export default function SettingsModal({ username, onChangeUsername, onClose, onT
         <>
           <SettingsNavGroup label="Launcher" icon={<Settings size={13} />} expanded={openGroups.launcher} onToggle={() => toggleGroup("launcher")} activeId={tab} onSelect={id => setTab(id as SettingsTab)} items={[{ id: "general", label: "General", icon: <Settings size={15} /> }, { id: "appearance", label: "Apariencia", icon: <Palette size={15} /> }]} />
           <SettingsNavGroup label="Ejecución" icon={<Coffee size={13} />} expanded={openGroups.runtime} onToggle={() => toggleGroup("runtime")} activeId={tab} onSelect={id => setTab(id as SettingsTab)} items={[{ id: "java", label: "Java y RAM", icon: <Coffee size={15} /> }, { id: "defaults", label: "Juego y Ventana", icon: <SlidersHorizontal size={15} /> }]} />
+          <SettingsNavGroup label="Ajustes del juego" icon={<Eye size={13} />} expanded={openGroups.gameOpts} onToggle={() => toggleGroup("gameOpts")} activeId={tab} onSelect={id => setTab(id as SettingsTab)} items={[{ id: "gameGraphics", label: "Gráficos", icon: <Eye size={15} /> }, { id: "gameAudio", label: "Música y sonido", icon: <Volume2 size={15} /> }, { id: "gameControls", label: "Controles", icon: <Keyboard size={15} /> }]} />
           <SettingsNavGroup label="Sistema" icon={<HardDrive size={13} />} expanded={openGroups.system} onToggle={() => toggleGroup("system")} activeId={tab} onSelect={id => setTab(id as SettingsTab)} items={[{ id: "storage", label: "Almacenamiento", icon: <HardDrive size={15} /> }, { id: "notifications", label: "Avisos y Privacidad", icon: <Bell size={15} /> }, { id: "about", label: "Acerca de", icon: <Info size={15} /> }]} />
         </>
       }
@@ -351,6 +364,9 @@ export default function SettingsModal({ username, onChangeUsername, onClose, onT
           </SettingsRow>
         </SettingsPanel>
       )}
+      {tab === "gameGraphics" && (<><div className="sk-info-banner"><span>Solo se guardan y aplican las opciones que modifiques. Se usan únicamente al crear o importar instancias nuevas (no toca las existentes).</span></div><GameOptionsGraphics mcVersion="1.21.4" optionsExists={true} isRunning={false} original={{}} overrides={globalOptDraft} onSet={setGlobalOpt} onClear={clearGlobalOpt} /></>)}
+      {tab === "gameAudio" && (<><div className="sk-info-banner"><span>Solo se guardan y aplican las categorías que modifiques a instancias nuevas o faltantes en importadas.</span></div><GameOptionsAudio optionsExists={true} isRunning={false} original={{}} overrides={globalOptDraft} onSet={setGlobalOpt} onClear={clearGlobalOpt} /></>)}
+      {tab === "gameControls" && (<GameOptionsControls instanceId="" mcVersion="1.21.4" optionsExists={true} isRunning={false} original={{}} overrides={globalOptDraft} otherInstances={[]} globalMode={true} onSet={setGlobalOpt} onClear={clearGlobalOpt} onReload={() => {}} onListeningChange={setKeyListening} onToast={onToast} />)}
       {tab === "about" && (
         <SettingsPanel>
           <SettingsRow title={`Noxen Launcher ${APP_VERSION} Beta`} description="Construido con Tauri v2 + React 19 + TypeScript">
