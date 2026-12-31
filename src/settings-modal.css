@@ -413,7 +413,14 @@ html[data-layout="classic"] .sk-left-rail {
 }
 
 .sk-theme-thumb.system {
-  background: linear-gradient(135deg, #f3f4f8 50%, #14161e 50%);
+  background: transparent;
+  padding: 0;
+}
+
+.sk-theme-system-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .sk-theme-thumb.light {

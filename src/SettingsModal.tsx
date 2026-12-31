@@ -366,7 +366,7 @@ export default function SettingsModal({
                     <div className="sk-setting-copy"><strong>Tema</strong><span>{ui.theme === "system" ? "Sigue la configuración de tu sistema" : `Modo ${ui.theme.toUpperCase()} activo`}</span></div>
                     <div className="sk-theme-grid">
                       {([{ id: "system", label: "Sistema" }, { id: "light", label: "Claro" }, { id: "dark", label: "Oscuro" }, { id: "oled", label: "OLED" }] as const).map(item => (
-                        <button key={item.id} type="button" className={`sk-theme-tile ${ui.theme === item.id ? "active" : ""}`} onClick={() => updateUi("theme", item.id)}><div className={`sk-theme-thumb ${item.id}`} /><span>{item.label}</span></button>
+                        <button key={item.id} type="button" className={`sk-theme-tile ${ui.theme === item.id ? "active" : ""}`} onClick={() => updateUi("theme", item.id)}><div className={`sk-theme-thumb ${item.id}`}>{item.id === "system" && (<svg className="sk-theme-system-svg" viewBox="0 0 64 40" preserveAspectRatio="none" aria-hidden="true"><defs><clipPath id="nx-theme-sys-clip"><rect x="0" y="0" width="64" height="40" rx="6" ry="6" /></clipPath></defs><g clipPath="url(#nx-theme-sys-clip)"><rect x="0" y="0" width="64" height="40" fill="#000000" /><polygon points="0,0 64,0 0,40" fill="#ffffff" /></g></svg>)}</div><span>{item.label}</span></button>
                       ))}
                     </div>
                   </div>
