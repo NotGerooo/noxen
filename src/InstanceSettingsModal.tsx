@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Boxes, Coffee, Eye, FolderOpen, Keyboard, LayoutGrid,
+  Boxes, Coffee, Eye, FolderOpen, Keyboard, LayoutGrid, Volume2,
   Monitor, RefreshCw, Terminal, Trash2, Upload, Wrench
 } from "lucide-react";
 import IconPickerModal from "./IconPickerModal";
@@ -12,6 +12,7 @@ import {
 import { getInstanceCustomIcon, getPresetMeta, saveInstanceCustomIcon } from "./instanceIcons";
 import { loadUiSettings } from "./settingsStore";
 import GameOptionsGraphics from "./GameOptionsGraphics";
+import GameOptionsAudio from "./GameOptionsAudio";
 import { buildChangedOptions, entriesToMap, type InstanceOptionsPayload } from "./optionsTxtHelpers";
 
 export interface InstanceItem {
@@ -25,7 +26,7 @@ export interface InstanceItem {
 
 export interface MinecraftVersion { id: string; version_type: string; release_time: string; }
 
-type InstTab = "general" | "install" | "window" | "graphics" | "controls" | "java" | "hooks";
+type InstTab = "general" | "install" | "window" | "graphics" | "audio" | "controls" | "java" | "hooks";
 type GroupKey = "instance" | "game" | "gameOpts" | "advanced";
 
 interface GlobalLauncherInfo {
@@ -46,6 +47,7 @@ const TAB_META: Record<InstTab, { label: string; subtitle: string }> = {
   install: { label: "Instalación", subtitle: "Versión de Minecraft y cargador de mods" },
   window: { label: "Ventana", subtitle: "Resolución y pantalla completa al iniciar" },
   graphics: { label: "Gráficos", subtitle: "Cambia el aspecto del juego y su fluidez" },
+  audio: { label: "Música y sonido", subtitle: "Ajusta el volumen de cada categoría de audio" },
   controls: { label: "Controles y options.txt", subtitle: "Copia o restablece teclas y ajustes del juego" },
   java: { label: "Java y Memoria", subtitle: "Ejecutable Java, RAM y flags JVM específicos" },
   hooks: { label: "Launch Hooks", subtitle: "Comandos previos y posteriores al juego" }
@@ -179,7 +181,7 @@ export default function InstanceSettingsModal({
           <>
             <SettingsNavGroup label="Instancia" icon={<LayoutGrid size={13} />} expanded={openGroups.instance} onToggle={() => toggleGroup("instance")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "general", label: "General", icon: <LayoutGrid size={15} /> }, { id: "install", label: "Instalación", icon: <Boxes size={15} /> }]} />
             <SettingsNavGroup label="Juego" icon={<Monitor size={13} />} expanded={openGroups.game} onToggle={() => toggleGroup("game")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "window", label: "Ventana", icon: <Monitor size={15} /> }, { id: "controls", label: "Controles", icon: <Keyboard size={15} /> }]} />
-            <SettingsNavGroup label="Ajustes del juego" icon={<Eye size={13} />} expanded={openGroups.gameOpts} onToggle={() => toggleGroup("gameOpts")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "graphics", label: "Gráficos", icon: <Eye size={15} /> }]} />
+            <SettingsNavGroup label="Ajustes del juego" icon={<Eye size={13} />} expanded={openGroups.gameOpts} onToggle={() => toggleGroup("gameOpts")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "graphics", label: "Gráficos", icon: <Eye size={15} /> }, { id: "audio", label: "Música y sonido", icon: <Volume2 size={15} /> }]} />
             <SettingsNavGroup label="Avanzado" icon={<Coffee size={13} />} expanded={openGroups.advanced} onToggle={() => toggleGroup("advanced")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "java", label: "Java y Memoria", icon: <Coffee size={15} /> }, { id: "hooks", label: "Launch Hooks", icon: <Terminal size={15} /> }]} />
           </>
         }
@@ -256,6 +258,9 @@ export default function InstanceSettingsModal({
         )}
         {tab === "graphics" && (
           <GameOptionsGraphics mcVersion={version} optionsExists={optExists} isRunning={optRunning} original={optOrig} overrides={optDraft} onSet={setOptVal} onClear={clearOptVal} />
+        )}
+        {tab === "audio" && (
+          <GameOptionsAudio optionsExists={optExists} isRunning={optRunning} original={optOrig} overrides={optDraft} onSet={setOptVal} onClear={clearOptVal} />
         )}
         {tab === "controls" && (
           <SettingsPanel>
