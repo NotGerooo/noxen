@@ -12,3 +12,5 @@ dist/
 .env.*
 !.env.example
 
+# Archivo local sensible
+contraseña noxen (NO BORRAR).txt

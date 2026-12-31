@@ -32,7 +32,7 @@ function Start-Proc([string]$name, [string]$file, [string]$argStr, [string]$cwd)
     $null = $p.Start()
     return @{ Name = $name; P = $p; OutTask = $p.StandardOutput.ReadToEndAsync(); ErrTask = $p.StandardError.ReadToEndAsync() }
 }
-$feSig = Get-DirSig @((Join-Path $rootDir 'src'), (Join-Path $rootDir 'index.html'), (Join-Path $rootDir 'package.json'), (Join-Path $rootDir 'tsconfig.json'), (Join-Path $rootDir 'tsconfig.node.json'), (Join-Path $rootDir 'vite.config.ts'))
+$feSig = Get-DirSig @((Join-Path $rootDir 'src'), (Join-Path $rootDir 'index.html'), (Join-Path $rootDir 'package.json'), (Join-Path $rootDir 'package-lock.json'), (Join-Path $rootDir 'tsconfig.json'), (Join-Path $rootDir 'tsconfig.node.json'), (Join-Path $rootDir 'vite.config.ts'), (Join-Path $rootDir 'src-tauri\tauri.conf.json'))
 $beSig = Get-DirSig @((Join-Path $rootDir 'src-tauri\src'), (Join-Path $rootDir 'src-tauri\Cargo.toml'), (Join-Path $rootDir 'src-tauri\Cargo.lock'), (Join-Path $rootDir 'src-tauri\tauri.conf.json'), (Join-Path $rootDir 'src-tauri\build.rs'), (Join-Path $rootDir 'src-tauri\.cargo\config.toml'))
 $prev = $null
 if ((-not $Force) -and (Test-Path -LiteralPath $cacheFile)) { try { $prev = Get-Content -LiteralPath $cacheFile -Raw | ConvertFrom-Json } catch {} }
