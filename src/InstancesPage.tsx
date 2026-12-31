@@ -22,7 +22,6 @@ import {
   ChevronUp,
   GripVertical,
   Image,
-  Keyboard,
   Layers,
   LoaderCircle,
   MoreVertical,
@@ -54,7 +53,6 @@ import InstanceSettingsModal, {
   MinecraftVersion
 } from "./InstanceSettingsModal";
 import InstanceTabsContent from "./InstanceTabsContent";
-import KeybindsPanel from "./KeybindsPanel";
 import {
   getPresetMeta,
   hydrateCustomIconsFromDisk,
@@ -101,7 +99,7 @@ type Props = {
 
 type ViewMode = "grid" | "list";
 type SortMode = "lastPlayed" | "name" | "version";
-type InstanceTabId = "Contenido" | "Mundos" | "Galería" | "Archivos" | "Consola" | "Keybinds";
+type InstanceTabId = "Contenido" | "Mundos" | "Galería" | "Archivos" | "Consola";
 
 interface TabPrefs {
   order: InstanceTabId[];
@@ -109,7 +107,7 @@ interface TabPrefs {
   favorite: InstanceTabId;
 }
 
-const DEFAULT_ORDER: InstanceTabId[] = ["Contenido", "Mundos", "Galería", "Archivos", "Consola", "Keybinds"];
+const DEFAULT_ORDER: InstanceTabId[] = ["Contenido", "Mundos", "Galería", "Archivos", "Consola"];
 
 const DEFAULT_TAB_PREFS: TabPrefs = {
   order: DEFAULT_ORDER,
@@ -118,8 +116,7 @@ const DEFAULT_TAB_PREFS: TabPrefs = {
     Mundos: true,
     "Galería": true,
     Archivos: true,
-    Consola: false,
-    Keybinds: true
+    Consola: false
   },
   favorite: "Contenido"
 };
@@ -129,8 +126,7 @@ const TAB_ICONS: Record<InstanceTabId, typeof Layers> = {
   Mundos: Globe,
   "Galería": Image,
   Archivos: Folder,
-  Consola: Terminal,
-  Keybinds: Keyboard
+  Consola: Terminal
 };
 
 function normalizeTabPrefs(raw: unknown): TabPrefs {
@@ -3489,11 +3485,7 @@ export default function InstancesPage({
             </ModalPortal>)}
 
             <div className="sk-mod-list">               {filteredItems.length > 0 ? (                 <ModFoldersSection                   activeInstance={activeInstance}                   isModpackInst={isModpackInst}                   filteredItems={filteredItems}                   folderList={modFoldersMap[currentFolderScopeKey] ?? []}                   contentSearch={contentSearch}                   selectMode={selectMode}                   selectedItemIds={selectedItemIds}                   unusedLibraryMap={modDepAnalysis.unusedLibMap}
-                  updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onOpenModDetail={openModDetail}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab === "Keybinds" && (
-          <KeybindsPanel instance={activeInstance} onToast={onToast} />
-        )}
-
-        {instanceTab !== "Contenido" && instanceTab !== "Keybinds" && (
+                  updatesMap={updatesMap}                   updatingItemIds={updatingItemIds}                   updatingAll={updatingAll}                   refreshingMods={refreshingMods}                   enrichingIcons={enrichingIcons}                   getItemCompat={getItemCompatibility}                   onToggleSelect={stableToggleSelect}                   onApplyUpdate={stableApplyUpdate}                   onOpenChangeVersion={stableOpenVersion}                   onOpenExternalPage={stableOpenExternal}                   onOpenModDetail={openModDetail}                   onToggleEnabled={stableToggleEnabled}                   onRemoveItem={stableRemoveItem}                   onMoveInFolder={stableMoveInFolder}                   onRemoveFromFolder={stableRemoveFromFolder}                   onToggleFolderCollapsed={toggleFolderCollapsed}                   onMoveFolderOrder={moveFolderOrder}                   onEditFolder={openEditFolderModal}                   onUngroupFolder={ungroupFolder}                   onToggleFolderItems={toggleFolderItems}                   onRequestDeleteFolder={setConfirmDeleteFolder}                   onDropModToFolder={handleDropModToFolder}                   onDropModToLoose={handleDropModToLoose}                   onReorderLooseMod={handleReorderLooseMod}                   onReorderFolder={handleReorderFolder}                 />               ) : (                 <div className="nx-empty-library">                   <p>No hay elementos instalados en esta categoría todavía.</p>                   <button type="button" className="sk-add-btn" onClick={() => { if (onOpenContentBrowser) onOpenContentBrowser(activeInstance, contentTypeFilter, items); else setBrowsingStore(true); }}>                     <Download size={14} /> Añadir contenido                   </button>                 </div>               )}             </div>           </>         )}         {instanceTab !== "Contenido" && (
           <InstanceTabsContent
             instanceId={activeInstance.id}
             tab={instanceTab}

@@ -13,6 +13,7 @@ import { getInstanceCustomIcon, getPresetMeta, saveInstanceCustomIcon } from "./
 import { loadUiSettings } from "./settingsStore";
 import GameOptionsGraphics from "./GameOptionsGraphics";
 import GameOptionsAudio from "./GameOptionsAudio";
+import GameOptionsControls from "./GameOptionsControls";
 import { buildChangedOptions, entriesToMap, type InstanceOptionsPayload } from "./optionsTxtHelpers";
 
 export interface InstanceItem {
@@ -48,7 +49,7 @@ const TAB_META: Record<InstTab, { label: string; subtitle: string }> = {
   window: { label: "Ventana", subtitle: "Resolución y pantalla completa al iniciar" },
   graphics: { label: "Gráficos", subtitle: "Cambia el aspecto del juego y su fluidez" },
   audio: { label: "Música y sonido", subtitle: "Ajusta el volumen de cada categoría de audio" },
-  controls: { label: "Controles y options.txt", subtitle: "Copia o restablece teclas y ajustes del juego" },
+  controls: { label: "Controles", subtitle: "Cambia el ratón y las teclas que usas en el juego" },
   java: { label: "Java y Memoria", subtitle: "Ejecutable Java, RAM y flags JVM específicos" },
   hooks: { label: "Launch Hooks", subtitle: "Comandos previos y posteriores al juego" }
 };
@@ -91,8 +92,7 @@ export default function InstanceSettingsModal({
   const [fullscreen, setFullscreen] = useState(initFs);
   const [preHook, setPreHook] = useState(instance.pre_launch_hook ?? "");
   const [postHook, setPostHook] = useState(instance.post_exit_hook ?? "");
-  const [hasOptionsTxt, setHasOptionsTxt] = useState(false);
-  const [copySourceId, setCopySourceId] = useState("");
+  const [keyListening, setKeyListening] = useState(false);
   const [globalInfo, setGlobalInfo] = useState<GlobalLauncherInfo | null>(null);
   const [optExists, setOptExists] = useState(false);
   const [optRunning, setOptRunning] = useState(false);
@@ -100,16 +100,15 @@ export default function InstanceSettingsModal({
   const [optDraft, setOptDraft] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    invoke<boolean>("get_instance_options_status", { instanceId: instance.id }).then(setHasOptionsTxt).catch(() => {});
     invoke<GlobalLauncherInfo>("load_launcher_settings").then(setGlobalInfo).catch(() => {});
     invoke<InstanceOptionsPayload>("read_instance_options", { instanceId: instance.id }).then(p => { setOptExists(p.exists); setOptRunning(p.is_running); setOptOrig(entriesToMap(p.entries)); setOptDraft({}); }).catch(() => {});
   }, [instance.id]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !iconPickerOpen) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !iconPickerOpen && !keyListening) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, iconPickerOpen]);
+  }, [onClose, iconPickerOpen, keyListening]);
 
   const toggleGroup = (k: GroupKey) => setOpenGroups(prev => ({ ...prev, [k]: !prev[k] }));
 
@@ -134,6 +133,7 @@ export default function InstanceSettingsModal({
     } catch (err) { onToast?.(String(err)); }
   };
 
+  const reloadOptions = () => { invoke<InstanceOptionsPayload>("read_instance_options", { instanceId: instance.id }).then(p => { setOptExists(p.exists); setOptRunning(p.is_running); setOptOrig(entriesToMap(p.entries)); setOptDraft({}); }).catch(() => {}); };
   const setOptVal = (k: string, v: string) => setOptDraft(prev => prev[k] === v ? prev : ({ ...prev, [k]: v }));
   const clearOptVal = (k: string) => setOptDraft(prev => { const n = { ...prev }; delete n[k]; return n; });
   const optChanges = buildChangedOptions(optOrig, optDraft);
@@ -180,8 +180,8 @@ export default function InstanceSettingsModal({
         sidebarNav={
           <>
             <SettingsNavGroup label="Instancia" icon={<LayoutGrid size={13} />} expanded={openGroups.instance} onToggle={() => toggleGroup("instance")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "general", label: "General", icon: <LayoutGrid size={15} /> }, { id: "install", label: "Instalación", icon: <Boxes size={15} /> }]} />
-            <SettingsNavGroup label="Juego" icon={<Monitor size={13} />} expanded={openGroups.game} onToggle={() => toggleGroup("game")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "window", label: "Ventana", icon: <Monitor size={15} /> }, { id: "controls", label: "Controles", icon: <Keyboard size={15} /> }]} />
-            <SettingsNavGroup label="Ajustes del juego" icon={<Eye size={13} />} expanded={openGroups.gameOpts} onToggle={() => toggleGroup("gameOpts")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "graphics", label: "Gráficos", icon: <Eye size={15} /> }, { id: "audio", label: "Música y sonido", icon: <Volume2 size={15} /> }]} />
+            <SettingsNavGroup label="Juego" icon={<Monitor size={13} />} expanded={openGroups.game} onToggle={() => toggleGroup("game")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "window", label: "Ventana", icon: <Monitor size={15} /> }]} />
+            <SettingsNavGroup label="Ajustes del juego" icon={<Eye size={13} />} expanded={openGroups.gameOpts} onToggle={() => toggleGroup("gameOpts")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "graphics", label: "Gráficos", icon: <Eye size={15} /> }, { id: "audio", label: "Música y sonido", icon: <Volume2 size={15} /> }, { id: "controls", label: "Controles", icon: <Keyboard size={15} /> }]} />
             <SettingsNavGroup label="Avanzado" icon={<Coffee size={13} />} expanded={openGroups.advanced} onToggle={() => toggleGroup("advanced")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "java", label: "Java y Memoria", icon: <Coffee size={15} /> }, { id: "hooks", label: "Launch Hooks", icon: <Terminal size={15} /> }]} />
           </>
         }
@@ -263,24 +263,7 @@ export default function InstanceSettingsModal({
           <GameOptionsAudio optionsExists={optExists} isRunning={optRunning} original={optOrig} overrides={optDraft} onSet={setOptVal} onClear={clearOptVal} />
         )}
         {tab === "controls" && (
-          <SettingsPanel>
-            <SettingsRow title="Archivo options.txt" description={hasOptionsTxt ? "Configuración de teclas y vídeo guardada en la instancia" : "Aún no se ha generado options.txt (se crea al iniciar)"}>
-              <div className="sk-inline-controls">
-                <button type="button" className="sk-btn-secondary" onClick={() => { void invoke("open_instance_folder_in_explorer", { instanceId: instance.id, subpath: null }).catch(e => onToast?.(String(e))); }}><FolderOpen size={13} /> Abrir carpeta</button>
-                <button type="button" className="sk-btn-secondary" disabled={!hasOptionsTxt} onClick={async () => { try { await invoke("delete_instance_entry", { instanceId: instance.id, relativePath: "options.txt" }); setHasOptionsTxt(false); onToast?.("options.txt restablecido"); } catch (err) { onToast?.(String(err)); } }}><Trash2 size={13} /> Restablecer</button>
-              </div>
-            </SettingsRow>
-            {otherInstances.length > 0 && (
-              <SettingsRow title="Importar controles desde otra instancia" description="Copia teclas, sensibilidad y ajustes gráficos de otra instancia a esta" vertical>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <SettingsSelect fullWidth value={copySourceId || otherInstances[0].id} onChange={setCopySourceId} options={otherInstances.map(i => ({ value: i.id, label: `${i.name} (${i.loader} ${i.version})` }))} />
-                  </div>
-                  <button type="button" className="sk-btn-secondary" style={{ flexShrink: 0 }} onClick={async () => { const srcId = copySourceId || otherInstances[0].id; try { await invoke("copy_instance_options_txt", { sourceId: srcId, targetId: instance.id }); setHasOptionsTxt(true); onToast?.("Controles (options.txt) copiados correctamente"); } catch (err) { onToast?.(String(err)); } }}>Copiar</button>
-                </div>
-              </SettingsRow>
-            )}
-          </SettingsPanel>
+          <GameOptionsControls instanceId={instance.id} mcVersion={version} optionsExists={optExists} isRunning={optRunning} original={optOrig} overrides={optDraft} otherInstances={otherInstances} onSet={setOptVal} onClear={clearOptVal} onReload={reloadOptions} onListeningChange={setKeyListening} onToast={onToast} />
         )}
         {tab === "java" && (
           <SettingsPanel>
