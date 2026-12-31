@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Boxes, Coffee, FolderOpen, Keyboard, LayoutGrid,
+  Boxes, Coffee, Eye, FolderOpen, Keyboard, LayoutGrid,
   Monitor, RefreshCw, Terminal, Trash2, Upload, Wrench
 } from "lucide-react";
 import IconPickerModal from "./IconPickerModal";
@@ -11,6 +11,8 @@ import {
 } from "./SettingsPrimitives";
 import { getInstanceCustomIcon, getPresetMeta, saveInstanceCustomIcon } from "./instanceIcons";
 import { loadUiSettings } from "./settingsStore";
+import GameOptionsGraphics from "./GameOptionsGraphics";
+import { buildChangedOptions, entriesToMap, type InstanceOptionsPayload } from "./optionsTxtHelpers";
 
 export interface InstanceItem {
   id: string; name: string; version: string; loader: string;
@@ -23,8 +25,8 @@ export interface InstanceItem {
 
 export interface MinecraftVersion { id: string; version_type: string; release_time: string; }
 
-type InstTab = "general" | "install" | "window" | "controls" | "java" | "hooks";
-type GroupKey = "instance" | "game" | "advanced";
+type InstTab = "general" | "install" | "window" | "graphics" | "controls" | "java" | "hooks";
+type GroupKey = "instance" | "game" | "gameOpts" | "advanced";
 
 interface GlobalLauncherInfo {
   memory_mb: number; java_path: string | null; jvm_args: string;
@@ -43,6 +45,7 @@ const TAB_META: Record<InstTab, { label: string; subtitle: string }> = {
   general: { label: "General", subtitle: "Nombre, icono y acciones de mantenimiento" },
   install: { label: "Instalación", subtitle: "Versión de Minecraft y cargador de mods" },
   window: { label: "Ventana", subtitle: "Resolución y pantalla completa al iniciar" },
+  graphics: { label: "Gráficos", subtitle: "Cambia el aspecto del juego y su fluidez" },
   controls: { label: "Controles y options.txt", subtitle: "Copia o restablece teclas y ajustes del juego" },
   java: { label: "Java y Memoria", subtitle: "Ejecutable Java, RAM y flags JVM específicos" },
   hooks: { label: "Launch Hooks", subtitle: "Comandos previos y posteriores al juego" }
@@ -66,7 +69,7 @@ export default function InstanceSettingsModal({
   const initMem = instance.custom_memory_mb ?? 4096;
 
   const [tab, setTab] = useState<InstTab>("general");
-  const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({ instance: true, game: true, advanced: true });
+  const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({ instance: true, game: true, gameOpts: true, advanced: true });
   const [name, setName] = useState(instance.name);
   const [version, setVersion] = useState(instance.version);
   const [loader, setLoader] = useState(instance.loader);
@@ -89,10 +92,15 @@ export default function InstanceSettingsModal({
   const [hasOptionsTxt, setHasOptionsTxt] = useState(false);
   const [copySourceId, setCopySourceId] = useState("");
   const [globalInfo, setGlobalInfo] = useState<GlobalLauncherInfo | null>(null);
+  const [optExists, setOptExists] = useState(false);
+  const [optRunning, setOptRunning] = useState(false);
+  const [optOrig, setOptOrig] = useState<Record<string, string>>({});
+  const [optDraft, setOptDraft] = useState<Record<string, string>>({});
 
   useEffect(() => {
     invoke<boolean>("get_instance_options_status", { instanceId: instance.id }).then(setHasOptionsTxt).catch(() => {});
     invoke<GlobalLauncherInfo>("load_launcher_settings").then(setGlobalInfo).catch(() => {});
+    invoke<InstanceOptionsPayload>("read_instance_options", { instanceId: instance.id }).then(p => { setOptExists(p.exists); setOptRunning(p.is_running); setOptOrig(entriesToMap(p.entries)); setOptDraft({}); }).catch(() => {});
   }, [instance.id]);
 
   useEffect(() => {
@@ -124,7 +132,14 @@ export default function InstanceSettingsModal({
     } catch (err) { onToast?.(String(err)); }
   };
 
-  const handleSave = () => {
+  const setOptVal = (k: string, v: string) => setOptDraft(prev => prev[k] === v ? prev : ({ ...prev, [k]: v }));
+  const clearOptVal = (k: string) => setOptDraft(prev => { const n = { ...prev }; delete n[k]; return n; });
+  const optChanges = buildChangedOptions(optOrig, optDraft);
+  const handleSave = async () => {
+    if (optChanges.length > 0 && !optRunning) {
+      try { await invoke("save_instance_options", { instanceId: instance.id, changes: optChanges }); }
+      catch (err) { onToast?.(String(err)); return; }
+    }
     const clean = name.trim() || instance.name;
     const clampedW = Math.max(640, Math.min(7680, Math.round(width || 1280)));
     const clampedH = Math.max(480, Math.min(4320, Math.round(height || 720)));
@@ -153,7 +168,7 @@ export default function InstanceSettingsModal({
     useCustomMem !== !!instance.custom_memory_mb || customMemMb !== initMem ||
     instJvmArgs !== (instance.jvm_args ?? "") || customWindow !== !!instance.custom_window ||
     width !== initW || height !== initH || fullscreen !== initFs ||
-    preHook !== (instance.pre_launch_hook ?? "") || postHook !== (instance.post_exit_hook ?? "");
+    preHook !== (instance.pre_launch_hook ?? "") || postHook !== (instance.post_exit_hook ?? "") || optChanges.length > 0;
 
   return (
     <>
@@ -164,6 +179,7 @@ export default function InstanceSettingsModal({
           <>
             <SettingsNavGroup label="Instancia" icon={<LayoutGrid size={13} />} expanded={openGroups.instance} onToggle={() => toggleGroup("instance")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "general", label: "General", icon: <LayoutGrid size={15} /> }, { id: "install", label: "Instalación", icon: <Boxes size={15} /> }]} />
             <SettingsNavGroup label="Juego" icon={<Monitor size={13} />} expanded={openGroups.game} onToggle={() => toggleGroup("game")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "window", label: "Ventana", icon: <Monitor size={15} /> }, { id: "controls", label: "Controles", icon: <Keyboard size={15} /> }]} />
+            <SettingsNavGroup label="Ajustes del juego" icon={<Eye size={13} />} expanded={openGroups.gameOpts} onToggle={() => toggleGroup("gameOpts")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "graphics", label: "Gráficos", icon: <Eye size={15} /> }]} />
             <SettingsNavGroup label="Avanzado" icon={<Coffee size={13} />} expanded={openGroups.advanced} onToggle={() => toggleGroup("advanced")} activeId={tab} onSelect={id => setTab(id as InstTab)} items={[{ id: "java", label: "Java y Memoria", icon: <Coffee size={15} /> }, { id: "hooks", label: "Launch Hooks", icon: <Terminal size={15} /> }]} />
           </>
         }
@@ -171,7 +187,7 @@ export default function InstanceSettingsModal({
         title={activeMeta.label}
         description={activeMeta.subtitle}
         onClose={onClose}
-        onSave={handleSave}
+        onSave={() => void handleSave()}
         footerLeft={hasChanges ? <span className="sk-unsaved-badge">Cambios sin guardar</span> : undefined}
       >
         {tab === "general" && (
@@ -237,6 +253,9 @@ export default function InstanceSettingsModal({
               </SettingsRow>
             </SettingsPanel>
           </>
+        )}
+        {tab === "graphics" && (
+          <GameOptionsGraphics mcVersion={version} optionsExists={optExists} isRunning={optRunning} original={optOrig} overrides={optDraft} onSet={setOptVal} onClear={clearOptVal} />
         )}
         {tab === "controls" && (
           <SettingsPanel>
