@@ -180,6 +180,8 @@ pub struct ModrinthVersionInfo {
     pub downloads: u64,
     pub date_published: String,
     pub primary_filename: Option<String>,
+    pub sha1: Option<String>,
+    pub file_fingerprint: Option<u64>,
 }
 
 #[derive(Serialize)]

@@ -487,19 +487,24 @@ pub async fn get_modrinth_versions(
     let entries = response.as_array()
         .ok_or("Respuesta de versiones inválida")?;
 
-    let versions = entries.iter().map(|item| ModrinthVersionInfo {
-        id: item["id"].as_str().unwrap_or_default().to_string(),
-        version_number: item["version_number"].as_str().unwrap_or("Desconocida").to_string(),
-        version_type: item["version_type"].as_str().unwrap_or("release").to_string(),
-        game_versions: item["game_versions"].as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-            .unwrap_or_default(),
-        loaders: item["loaders"].as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-            .unwrap_or_default(),
-        downloads: item["downloads"].as_u64().unwrap_or(0),
-        date_published: item["date_published"].as_str().unwrap_or_default().to_string(),
-        primary_filename: item["files"].as_array().and_then(|fs| fs.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| fs.first())).and_then(|f| f["filename"].as_str()).map(String::from),
+    let versions = entries.iter().map(|item| {
+        let pf = item["files"].as_array().and_then(|fs| fs.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| fs.first()));
+        ModrinthVersionInfo {
+            id: item["id"].as_str().unwrap_or_default().to_string(),
+            version_number: item["version_number"].as_str().unwrap_or("Desconocida").to_string(),
+            version_type: item["version_type"].as_str().unwrap_or("release").to_string(),
+            game_versions: item["game_versions"].as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
+            loaders: item["loaders"].as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
+            downloads: item["downloads"].as_u64().unwrap_or(0),
+            date_published: item["date_published"].as_str().unwrap_or_default().to_string(),
+            primary_filename: pf.and_then(|f| f["filename"].as_str()).map(String::from),
+            sha1: pf.and_then(|f| f["hashes"]["sha1"].as_str()).map(|s| s.to_ascii_lowercase()),
+            file_fingerprint: None,
+        }
     }).collect();
 
     Ok(versions)
@@ -1273,6 +1278,7 @@ pub async fn get_curseforge_versions(
             _ => "release",
         }.to_string();
 
+        let cf_sha1 = item["hashes"].as_array().and_then(|hs| hs.iter().find(|h| h["algo"].as_u64() == Some(1)).and_then(|h| h["value"].as_str())).map(|s| s.to_ascii_lowercase());
         ModrinthVersionInfo {
             id: item["id"].as_u64().unwrap_or(0).to_string(),
             version_number: item["displayName"].as_str()
@@ -1285,6 +1291,8 @@ pub async fn get_curseforge_versions(
             downloads: item["downloadCount"].as_u64().unwrap_or(0),
             date_published: item["fileDate"].as_str().unwrap_or_default().to_string(),
             primary_filename: item["fileName"].as_str().map(String::from),
+            sha1: cf_sha1,
+            file_fingerprint: item["fileFingerprint"].as_u64(),
         }
     }).collect();
 
